@@ -1,73 +1,108 @@
+using Avalonia;
 using Avalonia.Media;
-using InsightTokenWatcher.Core;
+using Avalonia.Media.TextFormatting;
 
 namespace InsightTokenWatcher.Linux;
 
-/// <summary>Same visual language as the Windows app (v6 dark): identical palette values.</summary>
+/// <summary>Same palette as the Windows app (Theme.cs) and the drawing helpers built on it.</summary>
 internal static class Ui
 {
     public static readonly Color Bg = Color.FromRgb(17, 19, 23);
-    public static readonly Color Card = Color.FromRgb(28, 31, 38);
-    public static readonly Color CardBorder = Color.FromRgb(52, 56, 66);
-    public static readonly Color Divider = Color.FromRgb(34, 37, 45);
-    public static readonly Color Text = Color.FromRgb(232, 233, 237);
-    public static readonly Color Muted = Color.FromRgb(162, 168, 180);
-    public static readonly Color Faint = Color.FromRgb(128, 134, 146);
-    public static readonly Color Stale = Color.FromRgb(104, 110, 122);
-    public static readonly Color ButtonHover = Color.FromRgb(38, 42, 51);
+    public static readonly Color InkColor = Color.FromRgb(16, 18, 22);
 
-    public static readonly Color Ok = Color.FromRgb(168, 225, 12);   // lime (v6)
-    public static readonly Color Warn = Color.FromRgb(245, 181, 46);
-    public static readonly Color Crit = Color.FromRgb(240, 82, 82);
-    public static readonly Color Unknown = Color.FromRgb(110, 118, 130);
-
-    // Text on a tinted card (problem rows). Such a card is lighter than a neutral one, so the
-    // dim tones lose contrast there (grey 3.5:1, red 3.7:1) – brighter ones, as on Windows.
-    public static readonly Color FaintOnTint = Color.FromRgb(179, 186, 198);
-    public static readonly Color StaleOnTint = Color.FromRgb(160, 167, 180);
-    public static readonly Color CritOnTint = Color.FromRgb(255, 145, 139);
-
-    public static readonly IBrush BgBrush = new SolidColorBrush(Bg);
-    public static readonly IBrush CardBrush = new SolidColorBrush(Card);
-    public static readonly IBrush ButtonHoverBrush = new SolidColorBrush(ButtonHover);
-    public static readonly IBrush TextBrush = new SolidColorBrush(Text);
-    public static readonly IBrush MutedBrush = new SolidColorBrush(Muted);
-    public static readonly IBrush FaintBrush = new SolidColorBrush(Faint);
-    public static readonly IBrush StaleBrush = new SolidColorBrush(Stale);
-    public static readonly IBrush OkBrush = new SolidColorBrush(Ok);
-    public static readonly IBrush WarnBrush = new SolidColorBrush(Warn);
-    public static readonly IBrush CritBrush = new SolidColorBrush(Crit);
-    public static readonly IBrush FaintOnTintBrush = new SolidColorBrush(FaintOnTint);
-    public static readonly IBrush StaleOnTintBrush = new SolidColorBrush(StaleOnTint);
-    public static readonly IBrush CritOnTintBrush = new SolidColorBrush(CritOnTint);
-
-    // row cards (same values as the Windows Theme)
-    public static readonly IBrush TrackOnCardBrush = new SolidColorBrush(Color.FromRgb(58, 63, 75));
-    public static readonly IBrush TintStrongBrush = new SolidColorBrush(Color.FromArgb(30, Warn.R, Warn.G, Warn.B));
-    public static readonly IBrush TintSoftBrush = new SolidColorBrush(Color.FromArgb(20, Warn.R, Warn.G, Warn.B));
-    public static readonly IBrush TintBlockedBrush = new SolidColorBrush(Color.FromArgb(40, Crit.R, Crit.G, Crit.B)); // cannot be used right now
-    public static readonly IPen SectionPen = new Pen(new SolidColorBrush(CardBorder), 1);
-    public static readonly IBrush HoverOverlayBrush = new SolidColorBrush(Color.FromArgb(14, 255, 255, 255));
-    public static readonly IBrush TipBrush = new SolidColorBrush(Color.FromRgb(36, 40, 49));
-    public static readonly IPen TipBorderPen = new Pen(new SolidColorBrush(CardBorder), 1);
-    public static readonly IPen DividerPen = new Pen(new SolidColorBrush(Divider), 1);
-    public static readonly IPen BrandTrackPen = new Pen(TrackOnCardBrush, 2.8);
-    public static readonly IPen BrandArcPen = new Pen(OkBrush, 2.8, lineCap: PenLineCap.Round);
-
-    public static Color ForHealth(Health h) => h switch
+    private static IBrush B(byte r, byte g, byte b) => new SolidColorBrush(Color.FromRgb(r, g, b)).ToImmutable();
+    private static IBrush Veil(byte a, byte grey = 255) => new SolidColorBrush(Color.FromArgb(a, grey, grey, grey)).ToImmutable();
+    private static IBrush Fill(Color top, Color bottom) => new LinearGradientBrush
     {
-        Health.Ok => Ok,
-        Health.Warn => Warn,
-        Health.Crit => Crit,
-        _ => Unknown
-    };
+        StartPoint = new RelativePoint(0, 0, RelativeUnit.Relative), EndPoint = new RelativePoint(0, 1, RelativeUnit.Relative),
+        GradientStops = { new GradientStop(top, 0), new GradientStop(bottom, 1) }
+    }.ToImmutable();
+    private static IBrush WhiteFill(byte top, byte bottom) => Fill(Color.FromArgb(top, 255, 255, 255), Color.FromArgb(bottom, 255, 255, 255));
 
-    // Fonts
-    public const double FTitle = 16;
-    public const double FName = 13;
-    public const double FSmall = 11.5;
-    public const double FTiny = 11;
-    public const double FCaps = 10.5;
-    public const double FValue = 15;
-    public const double FIconSmall = 10.5;
+    // surfaces
+    public static readonly IBrush PanelVeil = Veil(17), HoverVeil = Veil(20), OpenVeil = Veil(13), Edge = Veil(30), Rim = Veil(15);
+    public static readonly IBrush Groove = Veil(180, 0);
+
+    // text
+    public static readonly IBrush Text = B(246, 247, 248), Muted = B(211, 216, 222), Greyed = B(176, 183, 192), OkText = B(196, 240, 74),
+        Warn = B(255, 197, 101), Bad = B(255, 189, 183), Ink = new SolidColorBrush(InkColor).ToImmutable();
+
+    // fills
+    public static readonly IBrush BarFill = Fill(Colors.White, Color.FromRgb(188, 197, 205)),
+        WarnFill = Fill(Color.FromRgb(255, 218, 148), Color.FromRgb(242, 163, 43)),
+        GreyFill = Fill(Color.FromRgb(150, 158, 167), Color.FromRgb(128, 136, 146)),
+        LimeFill = Fill(Color.FromRgb(211, 247, 107), Color.FromRgb(168, 225, 12)),
+        LightFill = Fill(Colors.White, Color.FromRgb(221, 226, 230));
+    public static readonly IBrush SignalWarn = B(242, 163, 43), Measuring = Veil(150);
+    private static readonly IBrush ButtonNormal = WhiteFill(32, 14), ButtonHover = WhiteFill(58, 34), ButtonDown = Veil(56, 0);
+
+    // ---- fonts: the desktop's own family; sizes as on Windows (its glyphs run a little wider) ----
+    public const double FBig = 34, FBody = 13, FSmall = 12, FTiny = 11.5;
+
+    public static TextLayout Layout(string text, double size, IBrush brush, bool strong = false, double maxWidth = double.PositiveInfinity) =>
+        new(text, new Typeface(FontFamily.Default, FontStyle.Normal, strong ? FontWeight.SemiBold : FontWeight.Normal), size, brush,
+            textTrimming: TextTrimming.CharacterEllipsis, maxWidth: maxWidth, maxLines: 1);
+
+    public enum Align { Left, Center, Right }
+
+    /// <summary>One line, vertically centred in <paramref name="r"/>. Returns its width.</summary>
+    public static double Line(DrawingContext g, string text, double size, Rect r, IBrush brush, bool strong = false, Align align = Align.Left)
+    {
+        if (text.Length == 0 || r.Width <= 0) return 0;
+        using var tl = Layout(text, size, brush, strong, r.Width);
+        var x = align switch { Align.Right => r.Right - tl.Width, Align.Center => r.X + (r.Width - tl.Width) / 2, _ => r.X };
+        tl.Draw(g, new Point(x, r.Y + (r.Height - tl.Height) / 2));
+        return tl.Width;
+    }
+
+    public static double Measure(string text, double size, bool strong = false)
+    {
+        using var tl = Layout(text, size, Text, strong);
+        return tl.Width;
+    }
+
+    // ---- shapes ----
+    public static void Round(DrawingContext g, IBrush brush, Rect r, double radius)
+    {
+        if (r.Width > 0 && r.Height > 0) g.DrawRectangle(brush, null, r, radius, radius);
+    }
+
+    public static void Surface(DrawingContext g, IBrush veil, Rect r, double radius)
+    {
+        Round(g, veil, r, radius);
+        g.DrawRectangle(null, new Pen(Rim, 1), r.Deflate(0.5), radius, radius);
+        g.DrawLine(new Pen(Edge, 1), new Point(r.X + radius, r.Y + 0.5), new Point(r.Right - radius, r.Y + 0.5));
+    }
+
+    public static void Button(DrawingContext g, Rect r, bool hover, bool down, bool light = false, bool lime = false)
+    {
+        if (light || lime)
+        {
+            Round(g, lime ? LimeFill : LightFill, r, 9);
+            if (hover) Round(g, down ? Edge : Veil(60), r, 9);
+            return;
+        }
+        Round(g, down ? ButtonDown : hover ? ButtonHover : ButtonNormal, r, 9);
+        g.DrawRectangle(null, new Pen(Edge, 1), r.Deflate(0.5), 9, 9);
+    }
+
+    /// <summary>Rounded bar in a groove; the fill never gets shorter than it is high, so 2 % stays visible.</summary>
+    public static void Bar(DrawingContext g, Rect r, double fraction, IBrush fill)
+    {
+        Round(g, Groove, r, r.Height / 2);
+        var f = Math.Clamp(fraction, 0, 1);
+        if (f > 0) Round(g, fill, r.WithWidth(Math.Max(r.Height, r.Width * f)), r.Height / 2);
+    }
+
+    /// <summary>Diagonal stripes in a rounded shape: a gap in the timeline, a running measurement.</summary>
+    public static void Stripes(DrawingContext g, Rect r, IBrush brush, double width, double step)
+    {
+        if (r.Width < 1) return;
+        Round(g, Groove, r, r.Height / 2);
+        var pen = new Pen(brush, width);
+        using (g.PushClip(new RoundedRect(r, r.Height / 2)))
+            for (var x = r.X - r.Height; x < r.Right + r.Height; x += step)
+                g.DrawLine(pen, new Point(x, r.Bottom + 1), new Point(x + r.Height + 1, r.Y - 1));
+        g.DrawRectangle(null, new Pen(brush, 1), r.Deflate(0.5), r.Height / 2, r.Height / 2);
+    }
 }

@@ -1,9 +1,7 @@
 # Insight Token Watcher
 
-LLM quota and balances in the Windows system tray. Hover the tray icon to get a live
-popup: utilization per quota window, burn rate, projected time-to-empty and the
-countdown to the reset — so you know at a glance whether your quota lasts until it
-resets.
+LLM quota and balances in the Windows system tray. Hover the tray icon and see at once
+which account to use now, which one is getting tight and when a blocked one works again.
 
 ![status](https://img.shields.io/badge/platform-Windows-blue)
 
@@ -29,9 +27,9 @@ strings are German. PRs for i18n are welcome.
    and put it anywhere, e.g. `C:\Tools\InsightTokenWatcher\InsightTokenWatcher.exe`. No .NET runtime
    needed (self-contained single file).
 2. Start it — the icon appears in the tray (possibly behind the "‹" overflow).
-3. Right-click → **Einstellungen…** → **Neu…** per account:
-   - Choose the provider, paste the API key, hit **Verbindung testen**.
-   - Anthropic: pick **API-Key** for `sk-ant-api…` keys, **OAuth / Bearer** for
+3. Right-click → **Einstellungen** → **Konto hinzufügen** per account:
+   - Choose the provider, paste the API key, hit **Verbindung testen**, then **Speichern**.
+   - Anthropic: pick **API-Schlüssel** for `sk-ant-api…` keys, **OAuth-Token** for
      subscription setup tokens (`sk-ant-oat…`).
 4. Optional: enable "Mit Windows starten" (autostart).
 
@@ -44,7 +42,7 @@ Same app, same engine — Avalonia build for Linux desktops (Ubuntu 22.04+, GNOM
 
 ```bash
 # either: .deb package from Releases
-sudo dpkg -i insight-token-watcher_1.6.0_amd64.deb
+sudo dpkg -i insight-token-watcher_2.0.0_amd64.deb
 
 # or: self-contained single binary (no .NET runtime needed)
 tar xzf insight-token-watcher-linux-x64.tar.gz
@@ -54,16 +52,16 @@ tar xzf insight-token-watcher-linux-x64.tar.gz
 **Fedora / Nobara / RHEL** (rpm-based):
 
 ```bash
-sudo dnf install ./insight-token-watcher-1.6.0-1.x86_64.rpm
+sudo dnf install ./insight-token-watcher-2.0.0-1.x86_64.rpm
 # or distro-independent: the tarball binary above works everywhere
 ```
 
 - The app appears as a tray icon (StatusNotifier/AppIndicator; on desktops without a
   tray host the popup opens at startup instead and you reach the menu via the popup's
   gear icon).
-- Accounts are added in **Einstellungen…** exactly like on Windows.
+- Accounts are added in **Einstellungen** exactly like on Windows.
 - **`--import accounts.json`** imports accounts headlessly (same format as Windows).
-- Optional autostart via **Mit Anmeldung starten** (`~/.config/autostart/*.desktop`).
+- Optional autostart via **Bei der Anmeldung starten** (`~/.config/autostart/*.desktop`).
 
 Key storage: there is no DPAPI on Linux. Keys are written to
 `~/.config/insight-token-watcher/config.json` with mode 0600 (owner-only) and a `v2:`
@@ -76,72 +74,51 @@ crit notifications use `notify-send` when available.
 
 ## Usage
 
-- **Hover the tray icon** → popup with all accounts; **left-click** pins it open.
-- **Drag the popup by its title band** to park it anywhere, on any monitor. The position
-  is remembered across restarts.
-- One card per account: the **short window** (e.g. 5 h) in the first column, the
-  **long window** (week) in the second, each with bar, percentage and reset countdown —
-  so the same kind of window lines up across all accounts. Balance accounts show the
-  remaining credit and how long it lasts.
-- **Model limits (Fable):** Claude subscriptions have a separate weekly limit for the
-  Fable model. As soon as an account reports one, a third column **FABLE** appears (the
-  popup gets wider). A used-up Fable week marks the account amber with the status
-  "FABLE LEER" — never as blocked, because every other model still runs on it.
-- **Pace tick:** a thin vertical line on every bar marks how much of the window's time has
-  passed (a week that resets in two days is 5/7 through). A bar that ends left of the tick is
-  below the pace of time. It is the *average* pace since the window started; warnings still
-  come from the forecast, which uses the burn rate of the last hour – the two can disagree
-  (heavy use early in the week, none since). Hover a row for the exact share.
-- **Glass (Windows 11 22H2+):** the popup is a translucent pane over the blurred desktop.
-  Its opacity follows the brightness behind it – clearly translucent over a dark desktop,
-  nearly solid over a white window – so text keeps a contrast of at least 4.5:1. For that
-  the app reads the brightness of the screen around the popup about once a second (a single
-  number; the pixels are not kept). Switch it off under *Einstellungen → Popup als Glas*;
-  without transparency effects, in high-contrast mode and in remote sessions the popup is
-  opaque anyway.
-- A healthy account stays quiet (its second line names the provider). Only exceptions
-  get a coloured status word and a forecast line ("Woche: leer in … – Reset erst in …!").
-- **Hover a row** for details (all windows, exact reset times, forecasts); **click a
-  row** to re-poll that account immediately.
-- **Click a column title** to sort: KONTO by name, 5 STUNDEN / WOCHE / FABLE by *which
-  account runs out first* (soon-empty accounts on top, then the fullest). Clicking
-  again reverses the order ("zuletzt leer"), a third click restores the default; the
-  choice is remembered.
-- **Accounts that cannot be used right now** sit below all others under the caption
-  "NICHT NUTZBAR", whatever the sort order – the one that works again first on top. They
-  carry the status "GESPERRT" and a red card. Red is reserved for this state.
-- **Cell colors** follow usage: lime = unused, amber = in use, red = limit reached,
-  grey = stale. Whether an account lasts until its reset is answered by the forecast
-  line and the row tint (amber for tight, soon-empty or failing accounts).
-- If a poll fails, the last good values stay visible (marked stale) instead of
-  being replaced by an error.
-- **An account whose token does not work is greyed out** – name, old values and all – and
-  says why: "Token abgelaufen" (expired), "Token widerrufen" (revoked, e.g. renewed by the
-  tool that owns it), "Token ungültig" (rejected) or "kein Schlüssel" (none stored). It
-  counts as "Token ungültig" in the summary, not as an error.
-- Tray icon: a ring with the mean weekly usage of your Anthropic accounts and the percent
-  in the middle; a corner dot marks accounts with problems.
-- Balloon warning when an account starts running dry or gets blocked (can be disabled).
+- **Hover the tray icon** → overview of all accounts; **left-click** pins it open.
+- **Drag it by its head** to park it anywhere, on any monitor. The position is remembered.
+- **All values show what is still free**, on the tray icon too.
+- On top: the account to use now, and the next two. What counts is the smallest free share of
+  all its limits, so a full week with a used-up Fable limit is not recommended first.
+- Below, one line per account in up to four groups:
+  - **Wird knapp** (tight): runs dry within 48 hours, or less than 10 % left. Still works.
+  - **Unkritisch** (fine)
+  - **Nicht messbar** (cannot be measured): the poll fails or the token does not work. The last
+    good values stay visible in grey; the line says why ("Token abgelaufen", "Token widerrufen",
+    "Token ungültig", "kein Schlüssel").
+  - **Gesperrt** (blocked): a general limit is used up, or a prepaid balance is empty. The one
+    that works again first is on top.
+- **Click a line** to open it: a timeline from now to the reset (light = usable, striped = no
+  quota left at the current pace), the reason, all other limits and the time of the measurement.
+  **Neu messen** polls the account at once, **Konto bearbeiten** opens its settings.
+- **Model limits (Fable):** Claude subscriptions have a separate weekly limit for the Fable
+  model. As soon as an account reports one, a second value column appears. A used-up Fable week
+  never blocks the account, because every other model still runs on it.
+- **Glass (Windows 11 22H2+):** all windows are translucent panes over the blurred desktop.
+  Their opacity follows the brightness behind them, so text keeps a contrast of at least 4.5:1.
+  For that the app reads the brightness of the screen around the window about once a second (a
+  single number; the pixels are not kept). Switch it off under *Einstellungen →
+  Glas-Hintergrund*; without transparency effects, in high-contrast mode and in remote sessions
+  the windows are opaque anyway. On Linux the windows are blurred on KDE and only slightly
+  translucent elsewhere.
+- **Tray icon:** the average free share of your Claude weeks. Amber dot: an account gets tight.
+  Red dot: one is blocked or cannot be polled.
+- One warning when an account gets tight or blocked (can be disabled).
 
 ## How the forecast works
 
 Every account is polled on its own interval (default 60 s; slowed to ≤ 5 min while
 nothing changes, back to the base rate on the first change). From the samples of the
 last 60 minutes the app computes a burn rate (least-squares slope) and projects the
-time-to-empty, which is then compared against the time-to-reset:
-
-- **OK** – time-to-empty > time-to-reset (you make it)
-- **KNAPP** (tight) – less than 15 % margin
-- **LÄUFT LEER** (runs dry) – the window runs dry before it resets
+time-to-empty. If that comes before the reset, the line says when ("leer Di 05:14"); if it is
+less than 48 hours away, the account moves to **Wird knapp**. A forecast further out is shown,
+but is no alarm: it extrapolates the last hour, and one busy hour says little about a week.
 
 Quota resets and balance top-ups are detected and reset the rate calculation.
-Balance accounts without reset: OK > 2 days, tight > 12 h, running dry below.
+Balance accounts have no reset; for them the same 48 hours apply.
 
-**GESPERRT** (blocked) is not a forecast but a fact about now: a general limit stands at
-100 % until its reset, or a prepaid balance cannot pay for requests (DeepSeek reports
-`is_available: false`; Moonshot and OpenRouter at or below zero). A used-up model limit
-(Fable) does not block the account. Because the forecast extrapolates the last hour, an
-account in heavy use is easily "LÄUFT LEER" – it still works; "GESPERRT" does not.
+**Gesperrt** is not a forecast but a fact about now: a general limit stands at 100 % until its
+reset, or a prepaid balance cannot pay for requests (DeepSeek reports `is_available: false`;
+Moonshot and OpenRouter at or below zero).
 
 ## Measurement cost
 
@@ -155,10 +132,9 @@ subscription's own usage endpoint, which spends no tokens. Setup tokens
 1-token request with the Fable model every 15 minutes instead — the only request that
 touches the Fable limit it measures.
 
-In between, the last Fable value is shown again; the tooltip says when it was read once it
-is older than the rest ("Wert von 11:29"). Two things make the app read it at once: a
-general window that was reset (by time, or by hand in claude.ai) and a click on the row or
-the refresh button — at most every 30 seconds.
+In between, the last Fable value is shown again. Two things make the app read it at once: a
+general window that was reset (by time, or by hand in claude.ai) and a click on "Neu messen"
+or the refresh button — at most every 30 seconds.
 
 ## Headless import & CLI
 
@@ -184,7 +160,7 @@ token-rotation job); a running instance reloads the config automatically.
 credentials). On Windows, `InsightTokenWatcher.Cli --app-config` does the same against the
 encrypted app config.
 
-`InsightTokenWatcher.exe --render <dir> [--scale 1.5]` renders the popup with synthetic demo
+`InsightTokenWatcher.exe --render <dir> [--scale 1.5]` renders the overview with synthetic demo
 data into PNG files (plus a scroll/update stress check) — useful for UI work without
 touching the tray.
 

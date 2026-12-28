@@ -18,13 +18,32 @@ public partial class App : Application
             var host = new TrayHost();
             var engine = new EngineHost(host);
             var popup = new PopupWindow();
-            var settings = new SettingsWindow(engine);
+            var settings = new SettingsWindow(engine.Store, engine.ReconfigureAccounts);
+            void ApplyGlass()
+            {
+                popup.SetGlass(engine.Store.Settings.Glass);
+                settings.SetGlass(engine.Store.Settings.Glass);
+            }
+            ApplyGlass();
+            settings.GlassChanged += ApplyGlass;
 
             if (engine.Store.Settings.PopupX is { } px && engine.Store.Settings.PopupY is { } py)
                 popup.PreferredLocation = new PixelPoint(px, py);
 
             engine.ViewUpdated += views =>
                 Dispatcher.UIThread.Post(() => { if (popup.IsVisible) popup.SetData(views); });
+
+            void Measure(Guid? id)
+            {
+                popup.Canvas.MarkAsked(id);
+                engine.ForceRefresh(id);
+            }
+
+            void ShowSettings(Guid? account)
+            {
+                popup.HidePopup();
+                Dispatcher.UIThread.Post(() => settings.Open(account));
+            }
 
             void TogglePopup()
             {
@@ -37,12 +56,17 @@ public partial class App : Application
             }
 
             host.OverviewRequested += TogglePopup;
-            host.SettingsRequested += () => Dispatcher.UIThread.Post(() => settings.Show());
-            host.RefreshRequested += () => engine.ForceRefresh();
+            host.PinRequested += () =>
+            {
+                popup.SetData(engine.Engine.GetView());
+                popup.ShowPopup(pinned: true);
+            };
+            host.SettingsRequested += () => ShowSettings(null);
+            host.RefreshRequested += () => Measure(null);
             host.ExitRequested += () =>
             {
                 popup.HidePopup();
-                settings.Close();
+                settings.CloseForGood();
                 host.Dispose();
                 engine.Dispose();
                 desktop.Shutdown();
@@ -62,15 +86,10 @@ public partial class App : Application
                     s.PopupY = placed.Y;
                 });
             };
-            popup.Canvas.SetSort(engine.Store.Settings.EffectiveSort, engine.Store.Settings.SortDescending);
-            popup.Canvas.SortChanged += (column, descending) => engine.SaveUiSettings(s => s.SetSort(column, descending));
-            popup.Canvas.RefreshAllClicked += () => engine.ForceRefresh();
-            popup.Canvas.RowClicked += id => engine.ForceRefresh(id);
-            popup.Canvas.SettingsClicked += () =>
-            {
-                popup.HidePopup();
-                Dispatcher.UIThread.Post(() => settings.Show());
-            };
+            popup.Canvas.RefreshAllClicked += () => Measure(null);
+            popup.Canvas.MeasureClicked += id => Measure(id);
+            popup.Canvas.SettingsClicked += () => ShowSettings(null);
+            popup.Canvas.EditClicked += id => ShowSettings(id);
 
             // Linux has no hover-on-tray: show the popup once at startup so the app is
             // discoverable even on desktops without a StatusNotifier host.

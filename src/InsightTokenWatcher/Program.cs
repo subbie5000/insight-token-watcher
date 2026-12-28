@@ -19,19 +19,18 @@ internal static class Program
         if (args.Length >= 2 && args[0].Equals("--import", StringComparison.OrdinalIgnoreCase))
             return ConfigImporter.Run(args[1]);
 
-        // Self-test for the edit-dialog save chain (report: deaktivieren springt zurück).
-        // InsightTokenWatcher.exe --test-toggle <accountName> — runs the EXACT SettingsForm path:
-        // build dialog, toggle the "Aktiviert" checkbox, invoke OnSave, persist, re-read.
+        // Self-test: does switching an account off in the settings reach config.json?
+        // InsightTokenWatcher.exe --test-toggle <accountName> [configDir]
         if (args.Length >= 2 && args[0].Equals("--test-toggle", StringComparison.OrdinalIgnoreCase))
             return UiSaveRepro.Run(args[1], args.ElementAtOrDefault(2));
 
-        // Offscreen rendering of the popup with demo data (visual checks).
+        // Offscreen rendering with demo data (visual checks).
         // InsightTokenWatcher.exe --render <outDir> [--scale 1.5]
         if (args.Length >= 1 && args[0].Equals("--render", StringComparison.OrdinalIgnoreCase))
             return RenderHarness.Run(args[1..]);
 
         // On-screen check of the glass backdrop (needs an interactive session).
-        // InsightTokenWatcher.exe --glass-probe <outDir> [--modes dwm-acrylic,accent-acrylic] [--alpha 0.62]
+        // InsightTokenWatcher.exe --glass-probe <outDir> [--scenes shapes,open-sheet,settings-white,menu-dark,solid]
         if (args.Length >= 1 && args[0].Equals("--glass-probe", StringComparison.OrdinalIgnoreCase))
             return GlassProbe.Run(args[1..]);
 

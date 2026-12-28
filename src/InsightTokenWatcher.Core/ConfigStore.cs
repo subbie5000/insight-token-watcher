@@ -9,34 +9,13 @@ public sealed class AppSettings
     public bool Autostart { get; set; }
     public int BurnWindowMinutes { get; set; } = 60;
 
-    /// <summary>Translucent popup over the blurred desktop, where the system supports it
+    /// <summary>Translucent windows over the blurred desktop, where the system supports it
     /// (Windows 11 22H2+ with transparency effects on); otherwise the opaque look.</summary>
     public bool Glass { get; set; } = true;
 
     /// <summary>Position where the user parked the popup by dragging it (null = near the tray).</summary>
     public int? PopupX { get; set; }
     public int? PopupY { get; set; }
-
-    /// <summary>
-    /// Popup order chosen via the column titles (None = provider order). On disk this is never
-    /// "Model": versions before 1.9 reject an unknown name and would treat the whole file as
-    /// corrupt (start without accounts) after a downgrade. The model column is stored as
-    /// <see cref="SortByModel"/>, which older versions simply ignore.
-    /// </summary>
-    public SortColumn SortColumn { get; set; }
-    public bool SortDescending { get; set; }
-    public bool SortByModel { get; set; }
-
-    /// <summary>The order to apply (includes the model column).</summary>
-    [System.Text.Json.Serialization.JsonIgnore]
-    public SortColumn EffectiveSort => SortByModel ? SortColumn.Model : SortColumn;
-
-    public void SetSort(SortColumn column, bool descending)
-    {
-        SortByModel = column == SortColumn.Model;
-        SortColumn = SortByModel ? SortColumn.None : column;
-        SortDescending = column != SortColumn.None && descending;
-    }
 }
 
 public sealed class ConfigFile
@@ -90,7 +69,7 @@ public sealed class ConfigStore
     // (DPAPI keys are LocalMachine-scoped, so they stay valid at the new path).
     private static void MigrateLegacyDir()
     {
-        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows)) return;
+        if (!RuntimeInformation.IsOSPlatform(OSPlatform.Windows) || AppDirOverride is not null) return; // a test dir must not inherit real keys
         try
         {
             var legacy = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "TokenWatch");
@@ -201,8 +180,8 @@ public sealed class ConfigStore
     }
 
     /// <summary>
-    /// Changes app settings on top of the latest file content, then saves. A UI tweak (sort
-    /// order, popup position, checkboxes) must not overwrite an import that replaced the file
+    /// Changes app settings on top of the latest file content, then saves. A UI tweak (popup
+    /// position, switches) must not overwrite an import that replaced the file
     /// since the last reload – that would silently drop e.g. a freshly rotated token.
     /// </summary>
     public void UpdateSettings(Action<AppSettings> change)

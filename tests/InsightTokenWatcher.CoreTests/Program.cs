@@ -767,117 +767,16 @@ Run("infoOnly poller: perplexity ping shape and together bearer", () =>
     Check(url!.EndsWith("/v1/models"), "together url " + url);
 });
 
-// ---------- sorting (column titles) ----------
-
-var sortNow = DateTimeOffset.UtcNow;
-
-AccountView SortView(string name, double? weekUsed = null, double? resetHours = 48, double? tteHours = null,
-    bool stale = false, bool balance = false, bool loading = false, double? fiveUsed = null, double? runwayHours = null)
-{
-    var cfg = new AccountConfig { Name = name, Provider = balance ? ProviderKind.DeepSeek : ProviderKind.Anthropic };
-    if (loading) return new AccountView { Config = cfg };
-    var snap = new AccountSnapshot { AccountId = cfg.Id, Ok = true, AtUtc = sortNow };
-    var evals = new Dictionary<string, WindowEvaluation>();
-    if (balance)
-    {
-        snap.Windows.Add(new QuotaWindow { Key = "bal", Label = "Guthaben", IsBalance = true, Remaining = 20, Unit = "USD" });
-        if (runwayHours is { } rw)
-            evals["bal"] = new WindowEvaluation { HasRate = true, RatePerMin = 0.01, TimeToEmpty = TimeSpan.FromHours(rw) };
-    }
-    if (fiveUsed is { } f)
-        snap.Windows.Add(new QuotaWindow { Key = "5h", Label = "5h", WindowMinutes = 300, UsedFraction = f,
-            ResetAtUtc = sortNow.AddHours(3) });
-    if (weekUsed is { } u)
-    {
-        snap.Windows.Add(new QuotaWindow { Key = "7d", Label = "7d", WindowMinutes = 10080, UsedFraction = u,
-            ResetAtUtc = resetHours is { } rh ? sortNow.AddHours(rh) : null });
-        evals["7d"] = tteHours is { } t
-            ? new WindowEvaluation { HasRate = true, RatePerMin = 0.001, TimeToEmpty = TimeSpan.FromHours(t) }
-            : new WindowEvaluation();
-    }
-    return stale
-        ? new AccountView { Config = cfg, Snapshot = AccountSnapshot.Failure(cfg.Id, "HTTP 401 expired"), LastGood = snap, Evals = evals }
-        : new AccountView { Config = cfg, Snapshot = snap, LastGood = snap, Evals = evals };
-}
+var fixedNow = DateTimeOffset.UtcNow;
 
 string Names(IEnumerable<AccountView> views) => string.Join(",", views.Select(v => v.Config.Name));
-
-Run("sort: names in natural order (2 before 10), case-insensitive", () =>
-{
-    var input = new[] { "Anthropic 10", "DeepSeek", "Anthropic 2", "anthropic 1" }.Select(n => SortView(n, 0.1)).ToList();
-    Check(Names(AccountSort.Apply(input, SortColumn.Name, false, sortNow)) == "anthropic 1,Anthropic 2,Anthropic 10,DeepSeek",
-        "asc " + Names(AccountSort.Apply(input, SortColumn.Name, false, sortNow)));
-    Check(Names(AccountSort.Apply(input, SortColumn.Name, true, sortNow)) == "DeepSeek,Anthropic 10,Anthropic 2,anthropic 1",
-        "desc " + Names(AccountSort.Apply(input, SortColumn.Name, true, sortNow)));
-    Check(Names(AccountSort.Apply(input, SortColumn.None, false, sortNow)) == "Anthropic 10,DeepSeek,Anthropic 2,anthropic 1",
-        "None keeps the given (engine) order");
-});
-
-Run("sort: title click cycles ascending → descending → default", () =>
-{
-    Check(AccountSort.Next(SortColumn.None, false, SortColumn.Long) == (SortColumn.Long, false), "1st click");
-    Check(AccountSort.Next(SortColumn.Long, false, SortColumn.Long) == (SortColumn.Long, true), "2nd click");
-    Check(AccountSort.Next(SortColumn.Long, true, SortColumn.Long) == (SortColumn.None, false), "3rd click");
-    Check(AccountSort.Next(SortColumn.Long, true, SortColumn.Name) == (SortColumn.Name, false), "other column starts ascending");
-});
-
-Run("sort: week – runs out first on top, then fullest; no week window last; blocked below everything", () =>
-{
-    var input = new List<AccountView>
-    {
-        SortView("E-balance", balance: true),
-        SortView("A-blocked", weekUsed: 1.0),
-        SortView("F-loading", loading: true),
-        SortView("B-empty-in-10h", weekUsed: 0.5, resetHours: 72, tteHours: 10),
-        SortView("C-80-idle", weekUsed: 0.8),
-        SortView("D-20-safe", weekUsed: 0.2, resetHours: 24, tteHours: 50), // reset comes first
-        SortView("G-90-stale", weekUsed: 0.9, tteHours: 1, stale: true)       // no projection on stale data
-    };
-    var asc = Names(AccountSort.Apply(input, SortColumn.Long, false, sortNow));
-    Check(asc == "B-empty-in-10h,G-90-stale,C-80-idle,D-20-safe,E-balance,F-loading,A-blocked", "asc " + asc);
-    var desc = Names(AccountSort.Apply(input, SortColumn.Long, true, sortNow));
-    Check(desc == "E-balance,D-20-safe,C-80-idle,G-90-stale,B-empty-in-10h,F-loading,A-blocked", "desc " + desc);
-});
-
-Run("sort: a balance running dry within the column horizon ranks as 'runs out'", () =>
-{
-    var input = new List<AccountView>
-    {
-        SortView("DeepSeek-27d", balance: true, runwayHours: 27 * 24),
-        SortView("Moonshot-unmeasured", balance: true),
-        SortView("OpenRouter-16h", balance: true, runwayHours: 16.7),
-        SortView("Quota-50", weekUsed: 0.5),
-        SortView("Groq-error", loading: true)
-    };
-    var asc = Names(AccountSort.Apply(input, SortColumn.Long, false, sortNow));
-    Check(asc == "OpenRouter-16h,Quota-50,DeepSeek-27d,Moonshot-unmeasured,Groq-error", "week asc " + asc);
-    var desc = Names(AccountSort.Apply(input, SortColumn.Long, true, sortNow));
-    Check(desc == "DeepSeek-27d,Moonshot-unmeasured,Quota-50,OpenRouter-16h,Groq-error", "week desc " + desc);
-    var five = Names(AccountSort.Apply(input, SortColumn.Short, false, sortNow));
-    Check(five == "DeepSeek-27d,Moonshot-unmeasured,OpenRouter-16h,Quota-50,Groq-error", "16 h > 5 h horizon: " + five);
-});
-
-Run("sort: 5h column uses the short window; a passed reset counts as fresh", () =>
-{
-    var input = new List<AccountView>
-    {
-        SortView("week-only", weekUsed: 0.9),
-        SortView("five-70", weekUsed: 0.1, fiveUsed: 0.7),
-        SortView("five-30", weekUsed: 0.1, fiveUsed: 0.3),
-        SortView("week-reset-passed", weekUsed: 1.0, resetHours: -1)
-    };
-    Check(Names(AccountSort.Apply(input, SortColumn.Short, false, sortNow)) == "five-70,five-30,week-only,week-reset-passed",
-        "short " + Names(AccountSort.Apply(input, SortColumn.Short, false, sortNow)));
-    var week = Names(AccountSort.Apply(input, SortColumn.Long, false, sortNow));
-    Check(week == "week-only,five-70,five-30,week-reset-passed", "blocked but reset passed is not 'empty' " + week);
-});
 
 // ---------- usable right now? ----------
 
 AccountView Acc(string name, bool stale, params QuotaWindow[] windows)
 {
     var cfg = new AccountConfig { Name = name, Provider = ProviderKind.Anthropic };
-    var snap = new AccountSnapshot { AccountId = cfg.Id, Ok = true, AtUtc = sortNow };
+    var snap = new AccountSnapshot { AccountId = cfg.Id, Ok = true, AtUtc = fixedNow };
     snap.Windows.AddRange(windows);
     return stale
         ? new AccountView { Config = cfg, Snapshot = AccountSnapshot.Failure(cfg.Id, "HTTP 401 expired"), LastGood = snap }
@@ -885,7 +784,7 @@ AccountView Acc(string name, bool stale, params QuotaWindow[] windows)
 }
 QuotaWindow Win(string key, double minutes, double used, double? resetHours) => new()
 {
-    Key = key, WindowMinutes = minutes, UsedFraction = used, ResetAtUtc = resetHours is { } h ? sortNow.AddHours(h) : null
+    Key = key, WindowMinutes = minutes, UsedFraction = used, ResetAtUtc = resetHours is { } h ? fixedNow.AddHours(h) : null
 };
 QuotaWindow Bal(double remaining, bool unusable) => new()
 {
@@ -894,51 +793,51 @@ QuotaWindow Bal(double remaining, bool unusable) => new()
 
 Run("usability: blocked = a general limit is reached and has not reset yet", () =>
 {
-    var week = Usability.Blocked(Acc("w", false, Win("5h", 300, 0.2, 3), Win("7d", 10080, 1.0, 63)), sortNow);
-    Check(week is { Window.Key: "7d" } && week.FreeAtUtc == sortNow.AddHours(63), "week at 100 %: free at its reset");
-    Check(Usability.Blocked(Acc("ok", false, Win("5h", 300, 0.97, 3), Win("7d", 10080, 0.99, 63)), sortNow) is null,
+    var week = Usability.Blocked(Acc("w", false, Win("5h", 300, 0.2, 3), Win("7d", 10080, 1.0, 63)), fixedNow);
+    Check(week is { Window.Key: "7d" } && week.FreeAtUtc == fixedNow.AddHours(63), "week at 100 %: free at its reset");
+    Check(Usability.Blocked(Acc("ok", false, Win("5h", 300, 0.97, 3), Win("7d", 10080, 0.99, 63)), fixedNow) is null,
         "97 % and 99 % still work – running dry is a forecast, not a block");
-    Check(Usability.Blocked(Acc("passed", false, Win("7d", 10080, 1.0, -1)), sortNow) is null, "reset passed: fresh again");
-    var noReset = Usability.Blocked(Acc("unknown", false, Win("7d", 10080, 1.0, null)), sortNow);
+    Check(Usability.Blocked(Acc("passed", false, Win("7d", 10080, 1.0, -1)), fixedNow) is null, "reset passed: fresh again");
+    var noReset = Usability.Blocked(Acc("unknown", false, Win("7d", 10080, 1.0, null)), fixedNow);
     Check(noReset is { FreeAtUtc: null }, "limit reached, reset unknown: blocked without a time");
-    Check(Usability.Blocked(new AccountView { Config = new AccountConfig { Name = "loading" } }, sortNow) is null, "no data");
+    Check(Usability.Blocked(new AccountView { Config = new AccountConfig { Name = "loading" } }, fixedNow) is null, "no data");
 });
 
 Run("usability: several limits reached – free when the last one resets", () =>
 {
-    var both = Usability.Blocked(Acc("b", false, Win("5h", 300, 1.0, 3), Win("7d", 10080, 1.0, 63)), sortNow);
-    Check(both is { Window.Key: "7d" } && both.FreeAtUtc == sortNow.AddHours(63), "the week decides, not the 5 h window");
-    var reversed = Usability.Blocked(Acc("r", false, Win("7d", 10080, 1.0, 63), Win("5h", 300, 1.0, 3)), sortNow);
+    var both = Usability.Blocked(Acc("b", false, Win("5h", 300, 1.0, 3), Win("7d", 10080, 1.0, 63)), fixedNow);
+    Check(both is { Window.Key: "7d" } && both.FreeAtUtc == fixedNow.AddHours(63), "the week decides, not the 5 h window");
+    var reversed = Usability.Blocked(Acc("r", false, Win("7d", 10080, 1.0, 63), Win("5h", 300, 1.0, 3)), fixedNow);
     Check(reversed is { Window.Key: "7d" }, "independent of the order the provider lists them in");
-    var five = Usability.Blocked(Acc("f", false, Win("5h", 300, 1.0, 3), Win("7d", 10080, 0.4, 63)), sortNow);
-    Check(five is { Window.Key: "5h" } && five.FreeAtUtc == sortNow.AddHours(3), "only the 5 h window: free in 3 h");
-    var open = Usability.Blocked(Acc("o", false, Win("7d", 10080, 1.0, null), Win("5h", 300, 1.0, 3)), sortNow);
+    var five = Usability.Blocked(Acc("f", false, Win("5h", 300, 1.0, 3), Win("7d", 10080, 0.4, 63)), fixedNow);
+    Check(five is { Window.Key: "5h" } && five.FreeAtUtc == fixedNow.AddHours(3), "only the 5 h window: free in 3 h");
+    var open = Usability.Blocked(Acc("o", false, Win("7d", 10080, 1.0, null), Win("5h", 300, 1.0, 3)), fixedNow);
     Check(open is { FreeAtUtc: null }, "one of them without a reset time: no time can be promised");
 });
 
 Run("usability: a model limit (Fable) never blocks the account", () =>
 {
-    Check(Usability.Blocked(Acc("fable", false, Win("7d", 10080, 0.4, 63), FableWin(1.0)), sortNow) is null,
+    Check(Usability.Blocked(Acc("fable", false, Win("7d", 10080, 0.4, 63), FableWin(1.0)), fixedNow) is null,
         "Fable used up, week has room: every other model still runs");
-    var week = Usability.Blocked(Acc("both", false, Win("7d", 10080, 1.0, 63), FableWin(1.0, 100)), sortNow);
-    Check(week is { Window.Key: "7d" } && week.FreeAtUtc == sortNow.AddHours(63), "the general week decides, not the Fable reset");
+    var week = Usability.Blocked(Acc("both", false, Win("7d", 10080, 1.0, 63), FableWin(1.0, 100)), fixedNow);
+    Check(week is { Window.Key: "7d" } && week.FreeAtUtc == fixedNow.AddHours(63), "the general week decides, not the Fable reset");
 });
 
 Run("usability: a limit that was reached stays reached when a later poll fails", () =>
 {
-    Check(Usability.Blocked(Acc("stale", true, Win("7d", 10080, 1.0, 63)), sortNow) is { Window.Key: "7d" }, "old values, reset ahead");
-    Check(Usability.Blocked(Acc("stale-passed", true, Win("7d", 10080, 1.0, -1)), sortNow) is null, "old values, reset passed");
+    Check(Usability.Blocked(Acc("stale", true, Win("7d", 10080, 1.0, 63)), fixedNow) is { Window.Key: "7d" }, "old values, reset ahead");
+    Check(Usability.Blocked(Acc("stale-passed", true, Win("7d", 10080, 1.0, -1)), fixedNow) is null, "old values, reset passed");
 });
 
 Run("usability: a balance blocks only when the poller says it cannot pay", () =>
 {
-    var unusable = Usability.Blocked(Acc("ds", false, Bal(-0.01, true)), sortNow);
+    var unusable = Usability.Blocked(Acc("ds", false, Bal(-0.01, true)), fixedNow);
     Check(unusable is { FreeAtUtc: null, Window.IsBalance: true }, "unusable balance: blocked, no time known");
-    Check(Usability.Blocked(Acc("zero", false, Bal(0, false)), sortNow) is null,
+    Check(Usability.Blocked(Acc("zero", false, Bal(0, false)), fixedNow) is null,
         "0 $ without the flag (e.g. OpenAI credit grants of an invoiced organisation) is not a block");
-    Check(Usability.Blocked(Acc("low", false, Bal(0.59, false)), sortNow) is null, "a small balance still works");
+    Check(Usability.Blocked(Acc("low", false, Bal(0.59, false)), fixedNow) is null, "a small balance still works");
     var info = new QuotaWindow { Key = "key-info", IsInfoOnly = true, UsedFraction = 1.0 };
-    Check(Usability.Blocked(Acc("info", false, info, Bal(5, false)), sortNow) is null, "info values never block");
+    Check(Usability.Blocked(Acc("info", false, info, Bal(5, false)), fixedNow) is null, "info values never block");
 });
 
 Run("pollers: which balances count as unusable", () =>
@@ -974,38 +873,129 @@ Run("pollers: which balances count as unusable", () =>
     Check(grants.Ok && !grants.Windows[0].Unusable, "OpenAI: no grants says nothing about an invoiced organisation");
 });
 
-Run("sort: accounts that cannot be used go below all others – in every column and direction", () =>
-{
-    var input = new List<AccountView>
-    {
-        Acc("B-week-full-63h", false, Win("5h", 300, 0.0, 3), Win("7d", 10080, 1.0, 63)),
-        Acc("A-usable-90", false, Win("5h", 300, 0.5, 3), Win("7d", 10080, 0.9, 20)),
-        Acc("E-balance-empty", false, Bal(-0.01, true)),
-        Acc("D-usable-10", false, Win("5h", 300, 0.1, 3), Win("7d", 10080, 0.1, 100)),
-        Acc("C-5h-full-3h", false, Win("5h", 300, 1.0, 3), Win("7d", 10080, 0.3, 100)),
-        Acc("F-week-full-142h", true, Win("7d", 10080, 1.0, 142)),
-        new AccountView { Config = new AccountConfig { Name = "G-loading" } }
-    };
-    const string blocked = "C-5h-full-3h,B-week-full-63h,F-week-full-142h,E-balance-empty";
-    string Order(SortColumn c, bool desc) => Names(AccountSort.Apply(input, c, desc, sortNow));
-    Check(Order(SortColumn.None, false) == "A-usable-90,D-usable-10,G-loading," + blocked, "default " + Order(SortColumn.None, false));
-    Check(Order(SortColumn.Name, false) == "A-usable-90,D-usable-10,G-loading," + blocked, "name asc " + Order(SortColumn.Name, false));
-    Check(Order(SortColumn.Name, true) == "G-loading,D-usable-10,A-usable-90," + blocked, "name desc " + Order(SortColumn.Name, true));
-    Check(Order(SortColumn.Long, false) == "A-usable-90,D-usable-10,G-loading," + blocked, "week asc " + Order(SortColumn.Long, false));
-    Check(Order(SortColumn.Long, true) == "D-usable-10,A-usable-90,G-loading," + blocked, "week desc " + Order(SortColumn.Long, true));
-    Check(Order(SortColumn.Short, false) == "A-usable-90,D-usable-10,G-loading," + blocked, "5h asc " + Order(SortColumn.Short, false));
-    Check(Order(SortColumn.Model, true) == "A-usable-90,D-usable-10,G-loading," + blocked, "model desc " + Order(SortColumn.Model, true));
+// ---------- overview (what both popups show) ----------
 
-    // every blocked account sits below every usable one – for all 2^n subsets the same rule
-    foreach (var column in new[] { SortColumn.None, SortColumn.Name, SortColumn.Short, SortColumn.Long, SortColumn.Model })
-        foreach (var desc in new[] { false, true })
-        {
-            var order = AccountSort.Apply(input, column, desc, sortNow);
-            var firstBlocked = order.FindIndex(v => Usability.Blocked(v, sortNow) is not null);
-            Check(firstBlocked == 3 && order.Skip(firstBlocked).All(v => Usability.Blocked(v, sortNow) is not null),
-                $"{column}/{desc}: " + Names(order));
-            Check(order.Count == input.Count && order.Distinct().Count() == input.Count, "nobody lost or doubled");
-        }
+// now = Monday 28.12.2026 17:28 local time, the moment the design was drawn for
+DateTimeOffset Local(int d, int h, int m, int month = 12, int year = 2026)
+{
+    var t = new DateTime(year, month, d, h, m, 0, DateTimeKind.Unspecified);
+    return new DateTimeOffset(t, TimeZoneInfo.Local.GetUtcOffset(t));
+}
+var mon = Local(28, 17, 28);
+AccountView Ov(string name, QuotaWindow[] windows, double? emptyInHours = null, string? emptyKey = null,
+    ProviderKind provider = ProviderKind.Anthropic, string? error = null, FailureKind failure = FailureKind.None)
+{
+    var cfg = new AccountConfig { Name = name, Provider = provider };
+    var snap = new AccountSnapshot { AccountId = cfg.Id, Ok = true, AtUtc = mon };
+    snap.Windows.AddRange(windows);
+    var evals = new Dictionary<string, WindowEvaluation>();
+    if (emptyInHours is { } h)
+        evals[emptyKey ?? windows[0].Key] = new WindowEvaluation { HasRate = true, TimeToEmpty = TimeSpan.FromHours(h) };
+    return new AccountView
+    {
+        Config = cfg, LastGood = snap, Evals = evals, Failure = failure,
+        Snapshot = error is null ? snap : AccountSnapshot.Failure(cfg.Id, error)
+    };
+}
+QuotaWindow OvWin(double used, DateTimeOffset reset, double minutes = 10080, string? scope = null) => new()
+{
+    Key = scope is null ? minutes > 1440 ? "7d" : "5h" : "7d_" + scope, WindowMinutes = minutes, UsedFraction = used, ResetAtUtc = reset, Scope = scope
+};
+QuotaWindow[] Claude(double used, double fable, DateTimeOffset reset) => new[] { OvWin(used, reset), OvWin(fable, reset, scope: "Fable") };
+string Groups(Overview o) => string.Join(" | ", o.Groups.Select(g => g.Title + ": " + string.Join(",", g.Rows.Select(r => r.View.Config.Name))));
+
+Run("overview: the day the design was drawn – groups, order, wording, recommendation", () =>
+{
+    var kimi = new[] { OvWin(0, Local(3, 11, 19, 1, 2027)), OvWin(0.06, Local(28, 18, 19), 300) };
+    var o = Overview.Build(new[]
+    {
+        Ov("Anthropic 1", Claude(0, 0, Local(3, 15, 0, 1, 2027))),
+        Ov("Anthropic 2", Claude(0.60, 0.45, Local(31, 14, 0)), 11.77),
+        Ov("Anthropic 3", Claude(0.07, 0.02, Local(4, 5, 0, 1, 2027)), 61),
+        Ov("Anthropic 5", Claude(0.01, 0, Local(4, 12, 0, 1, 2027))),
+        Ov("Anthropic 8", Claude(1, 0.57, Local(30, 2, 0))),
+        Ov("Anthropic 10", Claude(0.98, 0.49, Local(31, 12, 0))),
+        Ov("Kimi Code", kimi, provider: ProviderKind.KimiCode),
+        Ov("OpenRouter", new[] { Bal(0.59, false) }, provider: ProviderKind.OpenRouter),
+        Ov("DeepSeek", new[] { Bal(-0.01, true) }, provider: ProviderKind.DeepSeek)
+    }, mon);
+    Check(Groups(o) == "Wird knapp: Anthropic 10,Anthropic 2 | Unkritisch: Anthropic 1,Kimi Code,Anthropic 5,Anthropic 3,OpenRouter | Gesperrt: Anthropic 8,DeepSeek", Groups(o));
+    string When(string n) => o.Rows.Single(r => r.View.Config.Name == n).When;
+    var got = string.Join(" / ", new[] { "Anthropic 10", "Anthropic 2", "Anthropic 1", "Anthropic 3", "Anthropic 5", "OpenRouter", "Anthropic 8", "DeepSeek" }.Select(When));
+    Check(got == "fast leer / leer Di 05:14 / Reset So 15:00 / leer Do 06:28 / Reset 04.01. 12:00 / Guthaben / wieder Mi 02:00 / aufladen", got);
+    var two = o.Rows.Single(r => r.View.Config.Name == "Anthropic 2");
+    Check(two.Value == "40 %" && two.ModelValue == "55 %", $"free, not used: {two.Value} {two.ModelValue}");
+    Check(o.Headline == new Headline("Jetzt am besten", "Anthropic 1", "100 % frei", ", auch Fable. Danach Anthropic 5 und Anthropic 3."), o.Headline.ToString());
+    var d = Overview.Detail(two, mon);
+    Check(d.Timeline is { Left: "jetzt", Middle: "leer Di 05:14", Right: "wieder voll Do 14:00" } t && Math.Abs(t.EmptyShare - 11.77 / 68.533) < 0.001, d.Timeline?.ToString() ?? "no timeline");
+    Check(string.Join("|", d.Lines) == "Beim Tempo der letzten Stunde fehlen dir 2 d 9 h bis zum Reset.|Gemessen um 17:28", string.Join("|", d.Lines));
+    var k = Overview.Detail(o.Rows.Single(r => r.View.Config.Name == "Kimi Code"), mon);
+    Check(k.Lines.Contains("5 h: 94 % frei, Reset 18:19"), "the 5 h window is in the details: " + string.Join("|", k.Lines));
+});
+
+Run("overview: alarm only when it is close – 48 h forecast or below 10 %", () =>
+{
+    RowState State(double used, double? emptyInHours, double minutes = 10080, double resetHours = 100) =>
+        Overview.Build(new[] { Ov("a", new[] { OvWin(used, mon.AddHours(resetHours), minutes) }, emptyInHours) }, mon).Rows.Single().State;
+    Check(State(0.07, 61) == RowState.Ok, "dry in 61 h: no alarm");
+    Check(State(0.07, 47) == RowState.Tight, "dry in 47 h: alarm");
+    Check(State(0.07, 47, resetHours: 40) == RowState.Ok, "reset comes first");
+    Check(State(0.89, null) == RowState.Ok && State(0.91, null) == RowState.Tight, "10 % is the floor");
+    Check(State(0.98, 500) == RowState.Tight, "2 % left stays an alarm without a close forecast");
+    Check(State(0.04, 1, 300, 4.9) == RowState.Ok, "5 h window after one burst (4 % used, 'dry in 1 h'): no alarm");
+    Check(State(0.60, 1, 300, 4.9) == RowState.Tight, "5 h window, more than half gone and running dry");
+    Check(State(0.95, null, 1) == RowState.Ok, "requests per minute never raise an alarm");
+    Check(State(1.0, null) == RowState.Blocked, "limit reached");
+    Check(State(1.0, null, resetHours: -1) == RowState.Ok, "reset passed: fresh again");
+});
+
+Run("overview: the 5 h window decides although the week has room", () =>
+{
+    var week = OvWin(0.27, mon.AddHours(100));
+    var o = Overview.Build(new[] { Ov("tight", new[] { week, OvWin(0.7, Local(28, 20, 0), 300) }, 0.87, "5h"),
+        Ov("shut", new[] { week, OvWin(1, Local(28, 19, 45), 300) }) }, mon);
+    var tight = o.Rows.First(); var shut = o.Rows.Last();
+    Check(tight is { State: RowState.Tight, Value: "73 %", When: "5 h leer 18:20" }, $"{tight.State} {tight.Value} {tight.When}");
+    Check(shut is { State: RowState.Blocked, Value: "73 %", When: "wieder 19:45" }, $"{shut.State} {shut.Value} {shut.When}");
+    Check(Overview.Detail(shut, mon).Lines[0] == "Das 5-Stunden-Limit ist erreicht.", Overview.Detail(shut, mon).Lines[0]);
+});
+
+Run("overview: broken token greyed out, error and outage named, old values without forecast", () =>
+{
+    var q = Claude(0.3, 0.1, mon.AddHours(100));
+    var o = Overview.Build(new[]
+    {
+        Ov("revoked", q, 5, error: "HTTP 401. OAuth access token has been revoked.", failure: FailureKind.AuthInvalid),
+        Ov("offline", q, 5, error: "HttpRequestException: x", failure: FailureKind.Network),
+        Ov("broken", q, 5, error: "HTTP 500: boom", failure: FailureKind.Other),
+        Ov("shut", Claude(1, 0, mon.AddHours(100)), error: "HTTP 401 expired", failure: FailureKind.AuthExpired),
+        new AccountView { Config = new AccountConfig { Name = "new" } }
+    }, mon);
+    Check(Groups(o) == "Unkritisch: offline | Erste Messung läuft: new | Nicht messbar: revoked,broken | Gesperrt: shut", Groups(o));
+    var got = string.Join(" ", o.Rows.Select(r => $"{r.View.Config.Name}={r.When}/{(r.Greyed ? "grey" : "-")}"));
+    Check(got == "offline=offline/- new=misst …/- revoked=Token widerrufen/grey broken=Fehler/- shut=wieder Fr 21:28/-", got);
+    Check(o.Headline.Big == "offline", "only measurable accounts are recommended: " + o.Headline.Big);
+});
+
+Run("overview: headline without a free account", () =>
+{
+    Headline H(params AccountView[] v) => Overview.Build(v, mon).Headline;
+    var tight = Ov("Anthropic 2", Claude(0.6, 0.45, Local(31, 14, 0)), 11.77);
+    var shut = Ov("Anthropic 8", Claude(1, 0.5, Local(30, 2, 0)));
+    Check(H() is { Big: "Noch kein Konto" }, "no account");
+    Check(H(new AccountView { Config = new AccountConfig() }) is { Big: "Erste Messung" }, "loading");
+    Check(H(tight, shut) == new Headline("Am ehesten noch", "Anthropic 2", "", "40 % frei, leer Di 05:14."), H(tight, shut).ToString());
+    Check(H(shut) == new Headline("Alles gesperrt bis", "Mi 02:00", "", "Dann ist Anthropic 8 wieder frei."), H(shut).ToString());
+    var noFable = H(Ov("x", Claude(0.1, 1, Local(31, 14, 0))));
+    Check(noFable == new Headline("Jetzt am besten", "x", "90 % frei", ", Fable ist leer."), noFable.ToString());
+});
+
+Run("overview: point in time and free share", () =>
+{
+    Check(Overview.At(Local(28, 18, 20), mon) == "18:20" && Overview.At(Local(29, 0, 5), mon) == "Di 00:05", "today / tomorrow");
+    Check(Overview.At(Local(3, 23, 0, 1, 2027), mon) == "So 23:00" && Overview.At(Local(4, 0, 0, 1, 2027), mon) == "04.01. 00:00", "same weekday needs the date");
+    Check(Overview.At(Local(31, 14, 0).AddMilliseconds(-200), mon) == "Do 14:00", "13:59:59.8 is two o'clock");
+    Check(Overview.FreeText(1) == "100 %" && Overview.FreeText(0.9962) == "99 %" && Overview.FreeText(0) == "0 %" && Overview.FreeText(0.02) == "2 %", "free text");
 });
 
 Run("layout: a window of unknown length listed first does not take the 5 h column", () =>
@@ -1039,13 +1029,6 @@ Run("generic reset: '20ms' is milliseconds, not minutes", () =>
     Check((r - now).TotalSeconds < 1, "20ms → " + (r - now));
     Check(Math.Abs((GenericOpenAiPoller.ParseReset("2m59.5s", now)!.Value - now).TotalSeconds - 179.5) < 0.01, "2m59.5s");
     Check(Math.Abs((GenericOpenAiPoller.ParseReset("6m0s", now)!.Value - now).TotalSeconds - 360) < 0.01, "6m0s");
-});
-
-Run("sort: on a tie the confirmed value ranks before the stale one", () =>
-{
-    var input = new List<AccountView> { SortView("stale-100", weekUsed: 1.0, stale: true), SortView("live-100", weekUsed: 1.0) };
-    Check(Names(AccountSort.Apply(input, SortColumn.Long, false, sortNow)) == "live-100,stale-100", "asc");
-    Check(Names(AccountSort.Apply(input, SortColumn.Long, true, sortNow)) == "live-100,stale-100", "desc");
 });
 
 Run("import: every provider kind is importable under its own type", () =>
@@ -1105,10 +1088,10 @@ Run("config store: a UI save keeps an import that landed meanwhile; untouched ke
         import.UpsertAccount(new AccountConfig { Name = "Claude 2", Provider = ProviderKind.Anthropic }, "t2", save: false);
         import.Save();
 
-        app.UpdateSettings(s => s.SortColumn = SortColumn.Long);   // click on WOCHE
+        app.UpdateSettings(s => s.BurnWindowMinutes = 120);   // changed in the settings
         var after = new ConfigStore();
         Check(after.Accounts.Count == 2, "import kept, got " + after.Accounts.Count);
-        Check(after.Settings.SortColumn == SortColumn.Long, "sort saved");
+        Check(after.Settings.BurnWindowMinutes == 120, "setting saved");
 
         appCopy.Name = "Claude 1 (umbenannt)";                       // edit without touching the key
         app.UpsertAccount(appCopy, null);
@@ -1484,7 +1467,7 @@ QuotaWindow FableWin(double used, double resetHours = 48) => new()
     ResetAtUtc = DateTimeOffset.UtcNow.AddHours(resetHours)
 };
 
-Run("engine: a full Fable week marks the account amber (FABLE LEER), never critical, no balloon", () =>
+Run("engine: a full Fable week marks the account amber – never critical, no balloon", () =>
 {
     using var eng = new PollingEngine();
     var cfg = new AccountConfig { Name = "a", Provider = ProviderKind.Anthropic };
@@ -1498,20 +1481,19 @@ Run("engine: a full Fable week marks the account amber (FABLE LEER), never criti
     Check(v.Health == Health.Warn, "marked, but not critical – other models still run; got " + v.Health);
     Check(v.Evals["7d_fable"].Health == Health.Crit, "the Fable window itself is at its limit");
     Check(crit is null, "no balloon for a model limit");
-    Check(WindowLayout.ModelLimitBehind(v) is { } cause && WindowLayout.ModelLimitStatus(cause) == "FABLE LEER", "status names the model limit");
 
-    // week exhausted as well → the general window decides: critical, and it is the reason shown
+    // week exhausted as well → the general window decides: critical
     var both = OkSnap(cfg.Id, 1.0);
     both.Windows.Add(FableWin(1.0));
     eng.IngestFor(cfg.Id, both);
     var v2 = eng.GetView()[0];
-    Check(v2.Health == Health.Crit && WindowLayout.ModelLimitBehind(v2) is null, "general limit wins: " + v2.Health);
+    Check(v2.Health == Health.Crit, "general limit wins: " + v2.Health);
 
     // fine again
     var fine = OkSnap(cfg.Id, 0.0);
     fine.Windows.Add(FableWin(0.0));
     eng.IngestFor(cfg.Id, fine);
-    Check(eng.GetView()[0].Health == Health.Ok && WindowLayout.ModelLimitBehind(eng.GetView()[0]) is null, "unused → OK");
+    Check(eng.GetView()[0].Health == Health.Ok, "unused → OK");
 });
 
 Run("layout: the Fable week gets the model column, other scopes stay extras", () =>
@@ -1535,67 +1517,6 @@ Run("layout: the Fable week gets the model column, other scopes stay extras", ()
     };
     Check(WindowLayout.ColumnScope(new[] { V(week, fable), V(week, FableWin(0)), V(week, sonnet) }) == "Fable", "most frequent scope");
     Check(WindowLayout.ColumnScope(new[] { V(week), V(five) }) is null, "no scoped limit → no column");
-});
-
-Run("sort: model column – runs out first by the Fable week; accounts without it last", () =>
-{
-    AccountView F(string name, double? fable, double week = 0.5)
-    {
-        var cfg = new AccountConfig { Name = name, Provider = ProviderKind.Anthropic };
-        var snap = new AccountSnapshot { AccountId = cfg.Id, Ok = true, AtUtc = sortNow };
-        snap.Windows.Add(new QuotaWindow { Key = "7d", WindowMinutes = 10080, UsedFraction = week, ResetAtUtc = sortNow.AddHours(48) });
-        if (fable is { } f) snap.Windows.Add(FableWin(f));
-        return new AccountView { Config = cfg, Snapshot = snap, LastGood = snap };
-    }
-    var input = new List<AccountView>
-    {
-        F("no-fable-week-90", null, 0.9), F("fable-14", 0.14), SortView("balance", balance: true, runwayHours: 2),
-        F("fable-full", 1.0), F("fable-0", 0.0)
-    };
-    var asc = Names(AccountSort.Apply(input, SortColumn.Model, false, sortNow));
-    Check(asc == "fable-full,fable-14,fable-0,no-fable-week-90,balance", "asc " + asc);
-    var desc = Names(AccountSort.Apply(input, SortColumn.Model, true, sortNow));
-    Check(desc == "fable-0,fable-14,fable-full,no-fable-week-90,balance", "desc " + desc);
-    Check(AccountSort.Next(SortColumn.Long, false, SortColumn.Model) == (SortColumn.Model, false), "click cycle knows the column");
-});
-
-Run("row texts: quiet second line names the provider – or what the account holds", () =>
-{
-    var quota = new RowLayout();
-    var balance = new RowLayout { Span = new QuotaWindow { IsBalance = true } };
-    string Sub(string name, ProviderKind k, RowLayout l) => WindowLayout.Subline(new AccountConfig { Name = name, Provider = k }, l);
-    Check(Sub("Abo 3", ProviderKind.Anthropic, quota) == "Anthropic", "provider");
-    Check(Sub("Kimi Code", ProviderKind.KimiCode, quota) == "Kontingent", "no 'Kimi Code / Kimi Code (Abo)': " + Sub("Kimi Code", ProviderKind.KimiCode, quota));
-    Check(Sub("deepseek", ProviderKind.DeepSeek, balance) == "Guthaben", "balance account");
-    Check(Sub("GLM Coding Plan", ProviderKind.Zai, quota) == "GLM (z.ai / BigModel)", "different → provider");
-
-});
-
-Run("config: sorting by the model column is stored so that older versions can still read the file", () =>
-{
-    var dir = Path.Combine(Path.GetTempPath(), "itw-test-" + Guid.NewGuid().ToString("N")[..8]);
-    ConfigStore.AppDirOverride = dir;
-    try
-    {
-        var store = new ConfigStore();
-        store.UpdateSettings(s => s.SetSort(SortColumn.Model, true));
-        var text = File.ReadAllText(Path.Combine(dir, "config.json"));
-        Check(!text.Contains("\"Model\""), "no enum name an older version would reject: " + text);
-        Check(text.Contains("\"SortColumn\": \"None\"") && text.Contains("\"SortByModel\": true"), "stored as flag: " + text);
-        var back = new ConfigStore().Settings;
-        Check(back.EffectiveSort == SortColumn.Model && back.SortDescending, "restored: " + back.EffectiveSort);
-
-        store.UpdateSettings(s => s.SetSort(SortColumn.Long, false));
-        back = new ConfigStore().Settings;
-        Check(back.EffectiveSort == SortColumn.Long && !back.SortByModel && !back.SortDescending, "another column clears the flag");
-        store.UpdateSettings(s => s.SetSort(SortColumn.None, true));
-        Check(!new ConfigStore().Settings.SortDescending, "default order has no direction");
-    }
-    finally
-    {
-        ConfigStore.AppDirOverride = null;
-        Directory.Delete(dir, true);
-    }
 });
 
 Run("parked popup stays on the monitor it was dropped on", () =>
@@ -1657,26 +1578,6 @@ Run("parked popup stays on the monitor it was dropped on", () =>
                 drops++;
             }
     Check(drops == 165, "all drop points checked: " + drops);
-});
-
-Run("pace tick: share of the window's time that has passed", () =>
-{
-    var now = DateTimeOffset.UtcNow;
-    QuotaWindow W(double? minutes, double? resetInMin, bool balance = false) => new()
-    {
-        Key = "w", WindowMinutes = minutes, IsBalance = balance,
-        ResetAtUtc = resetInMin is { } m ? now.AddMinutes(m) : null
-    };
-    double? E(QuotaWindow w) => WindowLayout.ElapsedFraction(w, now);
-    Check(Math.Abs(E(W(300, 216))!.Value - 0.28) < 1e-9, "5 h window, reset in 3 h 36 min → 28 %: " + E(W(300, 216)));
-    Check(Math.Abs(E(W(10080, 10080 - 1440))!.Value - 1.0 / 7) < 1e-9, "week, one day in");
-    Check(E(W(300, 300)) == 0, "just started");
-    Check(E(W(300, 304)) == 0, "reset slightly beyond the window (clock skew) clamps to 0");
-    Check(E(W(300, 400)) is null, "reset further away than one window: length does not fit");
-    Check(E(W(300, -3)) is null, "reset has passed: old values, no tick");
-    Check(E(W(null, 100)) is null && E(W(300, null)) is null, "unknown length or reset");
-    Check(E(W(1, 0.5)) is null, "placeholder length");
-    Check(E(W(300, 100, balance: true)) is null, "balances have no window");
 });
 
 Run("tray ring: mean of the general weeks – Fable weeks do not dilute it", () =>

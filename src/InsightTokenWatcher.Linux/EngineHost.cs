@@ -103,7 +103,7 @@ internal sealed class EngineHost : IDisposable
         _engine.Reconfigure(_store.Accounts.Where(a => a.Enabled).Select(a => (a, _store.PlainKey(a))).ToList());
     }
 
-    /// <summary>UI-only state (order, parked position) – best effort, never throws.</summary>
+    /// <summary>UI-only state (parked position) – best effort, never throws.</summary>
     public void SaveUiSettings(Action<AppSettings> change)
     {
         try
@@ -129,7 +129,7 @@ internal sealed class EngineHost : IDisposable
                 ArgumentList =
                 {
                     "-a", "Insight Token Watcher",
-                    "Insight Token Watcher – " + view.Config.Name,
+                    view.Config.Name,
                     msg.Length > 250 ? msg[..250] : msg
                 },
                 CreateNoWindow = true
@@ -154,26 +154,14 @@ internal sealed class EngineHost : IDisposable
     private void UpdateTrayVisual()
     {
         var views = _engine.GetView();
-        int crit = 0, errors = 0, warn = 0;
-        var anyData = false;
-        foreach (var v in views)
-        {
-            if (v.Snapshot is null) continue;
-            if (v.Snapshot.Ok) anyData = true;
-            switch (v.Health)
-            {
-                case Health.Crit when v.Snapshot.Ok: crit++; break;
-                case Health.Crit: errors++; break;
-                case Health.Warn: warn++; break;
-            }
-        }
-        // same rule as Windows: the tray gauge shows the mean of all Anthropic week windows
-        var week = TrayGauge.WeekFraction(views);
+        // same rule as Windows: mean of all Claude weeks, and a dot that follows the warnings
+        var free = TrayGauge.FreePercent(views);
+        var dot = TrayGauge.Dot(views, DateTimeOffset.UtcNow);
         // rebuild the icon only when something actually changed (a PNG encode per second otherwise)
-        var key = $"{crit}|{errors}|{warn}|{anyData}|{(week is null ? -1 : (int)Math.Round(week.Value * 100))}";
+        var key = $"{free}|{dot}";
         if (key == _lastIconKey) return;
         _lastIconKey = key;
-        _tray?.UpdateIcon(crit, errors, warn, anyData, week);
+        _tray?.UpdateIcon(free, dot);
     }
 
     private void WriteStatus(bool force = false)

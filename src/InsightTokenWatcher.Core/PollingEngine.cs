@@ -89,7 +89,8 @@ public sealed class PollingEngine : IDisposable
     /// <summary>Raised on a thread-pool thread – UI must marshal.</summary>
     public event Action<Guid>? Updated;
 
-    /// <summary>Raised once when an account becomes critical (thread-pool thread).</summary>
+    /// <summary>Raised once when an account starts to deserve a warning (<see cref="Overview.Warning"/>;
+    /// thread-pool thread).</summary>
     public event Action<AccountView, string>? CritEntered;
 
     public PollingEngine()
@@ -320,27 +321,14 @@ public sealed class PollingEngine : IDisposable
             rt.Health = health;
             rt.NextPollUtc = DateTimeOffset.UtcNow + NextDelay(rt);
 
-            if (health == Health.Crit && !rt.CritNotified)
+            var view = ToViewLocked(rt);
+            var warning = Overview.Warning(view, DateTimeOffset.UtcNow);
+            if (warning is not null && !rt.CritNotified)
             {
-                rt.CritNotified = true;
-                critView = ToViewLocked(rt);
-                if (snap.Ok)
-                {
-                    var worst = GeneralWindows(snap).FirstOrDefault(w =>
-                        rt.Evals.TryGetValue(w.Key, out var e) && e.Health == Health.Crit);
-                    critMessage = worst is not null && rt.Evals.TryGetValue(worst.Key, out var ev)
-                        ? $"{worst.Label}: {ev.Verdict}"
-                        : "Kritisch";
-                }
-                else
-                {
-                    critMessage = "Fehler: " + snap.Error;
-                }
+                critView = view;
+                critMessage = warning;
             }
-            else if (health != Health.Crit)
-            {
-                rt.CritNotified = false;
-            }
+            rt.CritNotified = warning is not null;
         }
 
         if (critView is not null) CritEntered?.Invoke(critView, critMessage);

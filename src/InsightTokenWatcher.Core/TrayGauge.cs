@@ -1,6 +1,9 @@
 namespace InsightTokenWatcher.Core;
 
-/// <summary>What the tray ring shows, shared by the Windows and the Linux app.</summary>
+/// <summary>Signal dot on the tray icon.</summary>
+public enum TrayDot { None, Tight, Blocked }
+
+/// <summary>What the tray icon shows, shared by the Windows and the Linux app.</summary>
 public static class TrayGauge
 {
     /// <summary>
@@ -17,5 +20,23 @@ public static class TrayGauge
             .Select(w => w.UsedFraction!.Value)
             .ToList();
         return fractions.Count > 0 ? fractions.Average() : null;
+    }
+
+    /// <summary>The number on the icon: how much is still free on average, in percent.</summary>
+    public static int? FreePercent(IEnumerable<AccountView> views) =>
+        WeekFraction(views) is { } used ? (int)Math.Round((1 - used) * 100) : null;
+
+    /// <summary>Red: an account is blocked or cannot be polled. Amber: one gets tight. Follows
+    /// the same rule as the warnings, so icon, message and overview never disagree.</summary>
+    public static TrayDot Dot(IEnumerable<AccountView> views, DateTimeOffset now)
+    {
+        var dot = TrayDot.None;
+        foreach (var row in Overview.Build(views.ToList(), now).Rows)
+        {
+            if (Overview.Warning(row.View, now) is null) continue;
+            if (row.State != RowState.Tight) return TrayDot.Blocked;
+            dot = TrayDot.Tight;
+        }
+        return dot;
     }
 }

@@ -1,25 +1,14 @@
-using System.Runtime.InteropServices;
 using InsightTokenWatcher.Core;
 
 namespace InsightTokenWatcher;
 
-/// <summary>Borderless, non-activating popup host near the tray. Auto-hides unless pinned.</summary>
-internal sealed class PopupForm : Form
+/// <summary>Non-activating popup host near the tray. Auto-hides unless pinned.</summary>
+internal sealed class PopupForm : GlassForm
 {
-    [DllImport("dwmapi.dll")]
-    private static extern int DwmSetWindowAttribute(IntPtr hwnd, int attr, ref int value, int size);
-
-    private const int DWMWA_WINDOW_CORNER_PREFERENCE = 33;
-    private const int DWMWA_BORDER_COLOR = 34;
-    private const int DWMWCP_ROUND = 2;
-
-    private static readonly bool IsWin11 = Environment.OSVersion.Version.Build >= 22000;
-
     private readonly System.Windows.Forms.Timer _hideTimer = new() { Interval = 150 };
-    private readonly System.Windows.Forms.Timer _repaint = new() { Interval = 20000 }; // countdowns
+    private readonly System.Windows.Forms.Timer _clock = new() { Interval = 20000 };
     private Point _anchor;
     private DateTime _lastInsideUtc;
-    private int _glassTick;
 
     /// <summary>User-parked position (drag). When set and visible on any screen, it wins over the tray anchor.</summary>
     public Point? PreferredLocation { get; set; }
@@ -28,21 +17,12 @@ internal sealed class PopupForm : Form
 
     public PopupForm()
     {
-        FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
-        StartPosition = FormStartPosition.Manual;
-        AutoScaleMode = AutoScaleMode.None;
-        BackColor = Theme.Bg;
-        Canvas.DrawOwnBorder = !IsWin11;
         Controls.Add(Canvas);
-        _hideTimer.Tick += (_, _) =>
-        {
-            CheckHide();
-            // while visible: about once a second, has the desktop around the popup changed?
-            if (Visible && Canvas.GlassActive && ++_glassTick % 7 == 0) AdaptGlass(around: true);
-        };
-        _repaint.Tick += (_, _) => Canvas.Invalidate();
+        Canvas.HeightChanged += () => { if (Visible) ApplyBounds(); };
+        _hideTimer.Tick += (_, _) => CheckHide();
+        _clock.Tick += (_, _) => Canvas.Rebuild();
     }
 
     protected override bool ShowWithoutActivation => true;
@@ -52,51 +32,9 @@ internal sealed class PopupForm : Form
         get
         {
             var cp = base.CreateParams;
-            cp.ExStyle |= 0x08000000; // WS_EX_NOACTIVATE
-            cp.ExStyle |= 0x00000080; // WS_EX_TOOLWINDOW (no Alt-Tab entry)
-            if (IsWin11) cp.ClassStyle |= 0x00020000; // CS_DROPSHADOW
+            cp.ExStyle |= 0x08000000 | 0x00000080; // WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW (no Alt-Tab entry)
             return cp;
         }
-    }
-
-    protected override void OnHandleCreated(EventArgs e)
-    {
-        base.OnHandleCreated(e);
-        if (!IsWin11)
-        {
-            Canvas.GlassActive = false;
-            return;
-        }
-        var corner = DWMWCP_ROUND;
-        DwmSetWindowAttribute(Handle, DWMWA_WINDOW_CORNER_PREFERENCE, ref corner, sizeof(int));
-        var border = ColorTranslator.ToWin32(Theme.CardBorder);
-        DwmSetWindowAttribute(Handle, DWMWA_BORDER_COLOR, ref border, sizeof(int));
-        var log = "";
-        Canvas.GlassActive = Glass.Enabled && Glass.Apply(Handle, out log); // refused → the opaque look stays
-        GlassLog = log;
-    }
-
-    /// <summary>Switches the glass look. The backdrop belongs to the window, so it gets a new one.</summary>
-    public void SetGlass(bool on)
-    {
-        if (Glass.Enabled == on) return;
-        Glass.Enabled = on;
-        if (!IsHandleCreated) return;
-        HidePopup();
-        RecreateHandle();
-    }
-
-    /// <summary>What the backdrop request returned (diagnostics).</summary>
-    public string GlassLog { get; private set; } = "";
-
-    protected override void OnResize(EventArgs e)
-    {
-        base.OnResize(e);
-        if (IsWin11 || Width <= 0 || Height <= 0) return;
-        using var path = Gfx.Round(new RectangleF(0, 0, Width, Height), Theme.S(10));
-        var old = Region;
-        Region = new Region(path);
-        old?.Dispose();
     }
 
     public void SetData(IReadOnlyList<AccountView> views)
@@ -113,12 +51,12 @@ internal sealed class PopupForm : Form
             _anchor = anchor;
             ApplyBounds();
             // still hidden: the screen under the future bounds is exactly what will be behind the glass
-            if (Canvas.GlassActive) AdaptGlass(around: false);
+            AdaptGlass(around: false);
             Show();
         }
         _lastInsideUtc = DateTime.UtcNow;
         _hideTimer.Start();
-        _repaint.Start();
+        _clock.Start();
     }
 
     public void KeepAlive() => _lastInsideUtc = DateTime.UtcNow;
@@ -136,46 +74,27 @@ internal sealed class PopupForm : Form
         return Location;
     }
 
-    /// <summary>
-    /// Glass opacity follows the brightness behind the popup. Hidden popup: measured on its
-    /// future area. Visible popup: on a ring just outside it (its own pixels must not count).
-    /// </summary>
-    private void AdaptGlass(bool around)
-    {
-        var b = Bounds;
-        int off = Theme.S(12), th = Theme.S(14); // beyond the drop shadow
-        var areas = around
-            ? new[]
-            {
-                new Rectangle(b.Left, b.Top - off - th, b.Width, th), new Rectangle(b.Left, b.Bottom + off, b.Width, th),
-                new Rectangle(b.Left - off - th, b.Top, th, b.Height), new Rectangle(b.Right + off, b.Top, th, b.Height)
-            }
-            : new[] { b };
-        // unreadable screen (locked, secure desktop): keep what we have
-        if (Glass.ScreenLuminance(areas) is { } luminance && Glass.Adapt(luminance))
-            Canvas.GlassAlphasChanged();
-    }
-
     public void HidePopup()
     {
         _hideTimer.Stop();
-        _repaint.Stop();
+        _clock.Stop();
         Canvas.Pinned = false;
-        Canvas.ResetHover();
         Hide();
+        Canvas.ResetHover();
+        Canvas.CloseRow();
     }
 
     private void ApplyBounds()
     {
         if (Canvas.IsDragging) return; // don't yank the form mid-drag
-        var w = Theme.S(Canvas.LogicalWidth);
+        var w = Theme.S(PopupCanvas.LogicalWidth);
 
         // parked by the user via drag: keep that spot (on the monitor it was dropped on) unless
         // the monitor is gone
         if (PreferredLocation is { } p)
         {
             var screens = Screen.AllScreens.Select(s => (s.Bounds, s.WorkingArea)).ToList();
-            if (PopupPlacement.Parked(p, w, Canvas.DesiredHeight, Canvas.TitleBandHeight, screens) is { } parked)
+            if (PopupPlacement.Parked(p, w, Canvas.DesiredHeight, Canvas.TitleBandHeight, screens, 0.9) is { } parked)
             {
                 SetBounds(parked.X, parked.Y, parked.Width, parked.Height);
                 return;
@@ -185,7 +104,7 @@ internal sealed class PopupForm : Form
         var screen = Screen.FromPoint(_anchor);
         var wa = screen.WorkingArea;
         var full = screen.Bounds;
-        var h = Math.Min(Canvas.DesiredHeight, (int)(wa.Height * 0.85));
+        var h = Math.Min(Canvas.DesiredHeight, (int)(wa.Height * 0.9));
         var gap = Theme.S(10);
 
         int x, y;
@@ -226,7 +145,7 @@ internal sealed class PopupForm : Form
         if (disposing)
         {
             _hideTimer.Dispose();
-            _repaint.Dispose();
+            _clock.Dispose();
         }
         base.Dispose(disposing);
     }

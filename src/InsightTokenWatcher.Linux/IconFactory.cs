@@ -1,36 +1,23 @@
 using Avalonia.Controls;
 using Avalonia.Media.Imaging;
+using InsightTokenWatcher.Core;
 using SkiaSharp;
 
 namespace InsightTokenWatcher.Linux;
 
-/// <summary>Tray gauge and app icon, drawn with Skia (no icon files needed). Same states as the
-/// Windows version: ring = mean weekly usage of the Anthropic accounts with the percent inside,
-/// corner dot (red/amber) for problem accounts, grey ring = no data yet. The launcher/window
-/// icon is the brand mark (same ring, fixed 250° arc, no number).</summary>
+/// <summary>Tray and app icon, drawn with Skia (no icon files needed). The tray icon is the one of
+/// the Windows app: a light tile with the average free percentage, an amber or red dot for tight
+/// or blocked accounts, a grey tile without data. The launcher/window icon is the brand ring.</summary>
 internal static class IconFactory
 {
     public static WindowIcon WindowIcon(int size = 128) =>
         new(ToStream(size, canvas => DrawBrand(canvas, size)));
 
-    public static WindowIcon TrayIcon(int crit, int errors, int warn, bool anyData, int size = 32,
-        double? weekFraction = null) =>
-        new(TrayIconPng(crit, errors, warn, anyData, size, weekFraction));
+    public static WindowIcon TrayIcon(int? free, TrayDot dot) => new(TrayIconPng(free, dot));
 
     /// <summary>The PNG the tray receives (also inspected by the render harness).</summary>
-    internal static MemoryStream TrayIconPng(int crit, int errors, int warn, bool anyData, int size = 32,
-        double? weekFraction = null) =>
-        ToStream(size, canvas => DrawGauge(canvas, size, crit + errors, warn, anyData, weekFraction));
-
-    /// <summary>Raster badge for the render harness / docs.</summary>
-    internal static SKBitmap BadgePng(int crit, int errors, int warn, bool anyData, int size,
-        double? weekFraction = null)
-    {
-        var bmp = new SKBitmap(size, size);
-        using var c = new SKCanvas(bmp);
-        DrawGauge(c, size, crit + errors, warn, anyData, weekFraction);
-        return bmp;
-    }
+    internal static MemoryStream TrayIconPng(int? free, TrayDot dot, int size = 32) =>
+        ToStream(size, canvas => DrawTray(canvas, size, free, dot));
 
     /// <summary>Launcher/menu icon: the brand ring (lime arc), never a live percentage.</summary>
     internal static SKBitmap AppIconPng(int size)
@@ -43,7 +30,7 @@ internal static class IconFactory
     }
 
     /// <summary>Renders a drawing laid out for <paramref name="size"/> px into a 256 px PNG. The
-    /// canvas is scaled: before, a 32 px tray gauge sat in the top-left corner of a transparent
+    /// canvas is scaled: before, a 32 px tray icon sat in the top-left corner of a transparent
     /// 256 px bitmap, so the tray showed it at an eighth of its size.</summary>
     private static MemoryStream ToStream(int size, Action<SKCanvas> draw)
     {
@@ -61,59 +48,45 @@ internal static class IconFactory
         return ms;
     }
 
-
-    /// <summary>Tray gauge (parity with the Windows IconFactory): weekly-usage ring with the
-    /// percent in the middle; corner dot (bottom-right) for problems; grey ring without data.</summary>
-    private static void DrawGauge(SKCanvas c, int size, int crit, int warn, bool anyData, double? weekFraction)
+    private static void DrawTray(SKCanvas c, float s, int? free, TrayDot dot)
     {
-        var s = (float)size;
-        if (!anyData)
+        using var tile = new SKPaint
         {
-            using var ring = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = s * 0.15f, Color = new SKColor(140, 146, 158) };
-            c.DrawCircle(s / 2f, s / 2f, s * 0.42f, ring);
-            return;
-        }
+            IsAntialias = true,
+            Shader = SKShader.CreateLinearGradient(new SKPoint(0, 0), new SKPoint(0, s),
+                free is null
+                    ? new[] { new SKColor(150, 158, 167), new SKColor(128, 136, 146) }
+                    : new[] { SKColors.White, new SKColor(221, 226, 230) },
+                SKShaderTileMode.Clamp)
+        };
+        c.DrawRoundRect(0, 0, s, s, s * 0.25f, s * 0.25f, tile);
 
-        var frac = Math.Clamp(weekFraction ?? 0, 0, 1);
-        var blocked = frac >= 0.999;
-        var trackC = new SKColor(70, 76, 88);
-        var arcC = blocked ? new SKColor(240, 82, 82) : new SKColor(168, 225, 12);
-
-        using (var bg = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill, Color = new SKColor(20, 22, 27, 235) })
-            c.DrawCircle(s / 2f, s / 2f, s * 0.5f, bg);
-        using (var track = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = s * 0.15f, Color = trackC })
-            c.DrawCircle(s / 2f, s / 2f, s * 0.42f, track);
-        if (frac > 0.004)
+        // the dot takes the upper right corner: the digits move down and get a little smaller
+        var text = free?.ToString() ?? "–";
+        using var paint = new SKPaint
         {
-            using var arc = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = s * 0.15f, Color = arcC, StrokeCap = SKStrokeCap.Round };
-            using var path = new SKPath();
-            var r = new SKRect(s * 0.08f, s * 0.08f, s * 0.92f, s * 0.92f);
-            path.AddArc(r, -90, (float)(frac * 360));
-            c.DrawPath(path, arc);
-        }
+            IsAntialias = true, Color = SKColors.Black, Typeface = SKTypeface.FromFamilyName("DejaVu Sans", SKFontStyle.Bold),
+            TextSize = s * ((text.Length >= 3 ? 0.46f : 0.64f) - (dot == TrayDot.None ? 0 : 0.06f))
+        };
+        var box = new SKRect();
+        paint.MeasureText(text, ref box);
+        c.Save();
+        c.Translate(s / 2, s / 2 + (dot == TrayDot.None ? 0 : s * 0.12f));
+        c.Scale(Math.Min(1f, s * 0.90f / Math.Max(1f, box.Width)), 1);
+        c.DrawText(text, -box.MidX, -box.MidY, paint);
+        c.Restore();
 
-        var pct = ((int)Math.Round(frac * 100)).ToString();
-        var fontPx = s * (pct.Length >= 3 ? 0.34f : pct.Length == 2 ? (size < 20 ? 0.40f : 0.44f) : 0.52f);
-        using (var text = new SKPaint
-        {
-            IsAntialias = true, TextAlign = SKTextAlign.Center, Typeface = SKTypeface.FromFamilyName("DejaVu Sans", SKFontStyle.Bold),
-            TextSize = fontPx, Color = SKColors.White
-        })
-            c.DrawText(pct, s / 2f, s * 0.5f + fontPx * 0.35f, text);
-
-        if (crit > 0 || warn > 0)
-        {
-            var dotC = crit > 0 ? new SKColor(240, 82, 82) : new SKColor(245, 181, 46);
-            var d = Math.Max(6f, s * 0.40f);
-            using var dot = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Fill, Color = dotC };
-            using var edge = new SKPaint { IsAntialias = true, Style = SKPaintStyle.Stroke, StrokeWidth = Math.Max(1f, s * 0.06f), Color = new SKColor(20, 22, 27) };
-            c.DrawCircle(s - d / 2f, s - d / 2f, d / 2f, dot);
-            c.DrawCircle(s - d / 2f, s - d / 2f, d / 2f, edge);
-        }
+        if (dot == TrayDot.None) return;
+        var r = Math.Max(5f, s * 0.30f) / 2;
+        using var edge = new SKPaint { IsAntialias = true, Color = SKColors.Black };
+        var rim = s * 0.04f;
+        c.DrawCircle(s - r - rim, r + rim, r + rim, edge);
+        using var fill = new SKPaint { IsAntialias = true, Color = dot == TrayDot.Blocked ? new SKColor(240, 82, 72) : new SKColor(242, 163, 43) };
+        c.DrawCircle(s - r - rim, r + rim, r, fill);
     }
 
     /// <summary>Brand mark (launcher/window icon): dark disc, grey track, lime 250° arc – the
-    /// tray gauge look without a number, readable on light and dark launchers.</summary>
+    /// ring of the app icon, readable on light and dark launchers.</summary>
     private static void DrawBrand(SKCanvas c, int size)
     {
         var s = (float)size;
@@ -131,7 +104,16 @@ internal static class IconFactory
         c.DrawPath(path, arc);
     }
 
-    /// <summary>Button glyphs as vector paths – no icon-font dependency on Linux.</summary>
+    private static readonly Dictionary<(Glyph, uint), Bitmap> Glyphs = new();
+
+    /// <summary>A header glyph as a bitmap: rasterised once per colour, not per frame.</summary>
+    public static Bitmap GlyphBitmap(Glyph glyph, Avalonia.Media.Color color)
+    {
+        if (Glyphs.TryGetValue((glyph, color.ToUInt32()), out var bmp)) return bmp;
+        using var png = ToStream(32, c => DrawGlyph(c, 0, 0, 32, glyph, new SKColor(color.R, color.G, color.B, color.A)));
+        return Glyphs[(glyph, color.ToUInt32())] = new Bitmap(png);
+    }
+
     /// <summary>Header button glyphs, drawn as vectors (no icon font on Linux). They end up at
     /// about 19 px, so the shapes are simple and the strokes strong: thin, detached strokes
     /// read as "sun" instead of gear and "A" instead of pin at that size.</summary>

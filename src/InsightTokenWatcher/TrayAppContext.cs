@@ -2,7 +2,7 @@ using InsightTokenWatcher.Core;
 
 namespace InsightTokenWatcher;
 
-internal sealed class TrayAppContext : ApplicationContext
+internal sealed class TrayAppContext : ApplicationContext, ISettingsHost
 {
     private readonly ConfigStore _store = new();
     private readonly PollingEngine _engine = new();
@@ -29,13 +29,10 @@ internal sealed class TrayAppContext : ApplicationContext
         // popup.BeginInvoke silently dropped balloons and updates until the first hover).
         _ui = SynchronizationContext.Current ?? new WindowsFormsSynchronizationContext();
 
-        _popup.Canvas.RefreshAllClicked += () => _engine.ForceRefresh();
-        _popup.Canvas.RowClicked += id => _engine.ForceRefresh(id);
-        _popup.Canvas.SettingsClicked += () =>
-        {
-            _popup.HidePopup();
-            ShowSettings();
-        };
+        _popup.Canvas.RefreshAllClicked += () => Measure(null);
+        _popup.Canvas.MeasureClicked += id => Measure(id);
+        _popup.Canvas.SettingsClicked += () => ShowSettings();
+        _popup.Canvas.EditClicked += id => ShowSettings(id);
         _popup.Canvas.PinClicked += () =>
         {
             _popup.Canvas.Pinned = !_popup.Canvas.Pinned;
@@ -52,15 +49,12 @@ internal sealed class TrayAppContext : ApplicationContext
         };
         if (_store.Settings.PopupX is { } px && _store.Settings.PopupY is { } py)
             _popup.PreferredLocation = new Point(px, py);
-        _popup.Canvas.SetSort(_store.Settings.EffectiveSort, _store.Settings.SortDescending);
-        _popup.Canvas.SortChanged += (column, descending) => SaveUiSettings(s => s.SetSort(column, descending));
-        Glass.Enabled = _store.Settings.Glass && Glass.Supported; // read when the popup creates its window
+        Glass.Enabled = _store.Settings.Glass && Glass.Supported; // read when a window gets its handle
 
         _tray = new NotifyIcon
         {
             Text = "", // the hover popup replaces the native tooltip (which would overlap it)
-            Visible = true,
-            ContextMenuStrip = BuildMenu()
+            Visible = true
         };
         _tray.MouseMove += (_, _) => OnTrayHover();
         _tray.MouseDown += (_, e) =>
@@ -70,6 +64,7 @@ internal sealed class TrayAppContext : ApplicationContext
         _tray.MouseClick += (_, e) =>
         {
             if (e.Button == MouseButtons.Left) TogglePinned();
+            else if (e.Button == MouseButtons.Right) ShowMenu();
         };
         _tray.BalloonTipClicked += (_, _) => ShowPinned();
 
@@ -104,9 +99,20 @@ internal sealed class TrayAppContext : ApplicationContext
 
     public ConfigStore Store => _store;
 
-    /// <summary>The glass setting changed: the popup gets a new window with or without the backdrop.</summary>
-    public void ApplyGlass() => _popup.SetGlass(_store.Settings.Glass && Glass.Supported);
-    public PollingEngine Engine => _engine;
+    /// <summary>The glass setting changed: the windows are rebuilt with or without the backdrop.</summary>
+    public void ApplyGlass()
+    {
+        Glass.Enabled = _store.Settings.Glass && Glass.Supported;
+        _popup.HidePopup();
+        _popup.ReapplyGlass();
+        _settings?.ReapplyGlass();
+    }
+
+    private void Measure(Guid? id)
+    {
+        _popup.Canvas.MarkAsked(id);
+        _engine.ForceRefresh(id);
+    }
 
     /// <summary>
     /// Picks up config.json changes from outside (e.g. <c>InsightTokenWatcher.exe --import</c> from a
@@ -150,7 +156,7 @@ internal sealed class TrayAppContext : ApplicationContext
         OnEngineChanged();
     }
 
-    /// <summary>UI-only state (order, parked position) – best effort: a failed write (file locked
+    /// <summary>UI-only state (parked position) – best effort: a failed write (file locked
     /// by an import, unreadable config) must not take the tray app down with an exception dialog.</summary>
     private void SaveUiSettings(Action<AppSettings> change)
     {
@@ -164,38 +170,33 @@ internal sealed class TrayAppContext : ApplicationContext
         }
     }
 
-    public void ShowSettings()
+    private void ShowSettings(Guid? account = null)
     {
-        if (_settings is { IsDisposed: false })
+        _popup.HidePopup();
+        if (_settings is null or { IsDisposed: true })
         {
-            _settings.Activate();
-            return;
+            _settings = new SettingsForm(this);
+            _settings.FormClosed += (_, _) => _settings = null;
         }
-        _settings = new SettingsForm(this);
-        _settings.FormClosed += (_, _) => ReloadAccounts();
-        _settings.Show();
+        _settings.Open(account);
     }
 
-    public void RefreshNow() => _engine.ForceRefresh();
-
-    private ContextMenuStrip BuildMenu()
+    private void ShowMenu()
     {
-        var menu = new ContextMenuStrip();
-        menu.Items.Add("Übersicht anheften", null, (_, _) => ShowPinned());
-        menu.Items.Add("Jetzt aktualisieren", null, (_, _) => RefreshNow());
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Einstellungen…", null, (_, _) => ShowSettings());
-        menu.Items.Add(new ToolStripSeparator());
-        menu.Items.Add("Beenden", null, (_, _) => ExitThread());
-        // While the context menu is open the hover popup must not appear: showing a new
-        // topmost window would close the menu at the first mouse move (28.10.2026).
-        menu.Opening += (_, _) =>
+        // While the menu is open the hover popup must not appear: showing a new topmost window
+        // would close the menu at the first mouse move (28.10.2026).
+        _menuOpen = true;
+        _popup.HidePopup();
+        var menu = GlassMenu.Open(new GlassMenu.Item[]
         {
-            _menuOpen = true;
-            _popup.HidePopup();
-        };
-        menu.Closed += (_, _) => _menuOpen = false;
-        return menu;
+            new("Übersicht anheften", ShowPinned),
+            new("Jetzt aktualisieren", () => Measure(null)),
+            new(null),
+            new("Einstellungen", () => ShowSettings()),
+            new(null),
+            new("Beenden", ExitThread)
+        }, new Rectangle(Cursor.Position, new Size(1, 1)));
+        menu.FormClosed += (_, _) => _menuOpen = false;
     }
 
     private void OnTrayHover()
@@ -238,7 +239,7 @@ internal sealed class TrayAppContext : ApplicationContext
     private void ShowCritBalloon(AccountView view, string message)
     {
         if (!_store.Settings.ShowCritBalloons) return;
-        _tray.BalloonTipTitle = $"Insight Token Watcher – {view.Config.Name}";
+        _tray.BalloonTipTitle = view.Config.Name;
         _tray.BalloonTipText = message.Length > 250 ? message[..250] : message;
         _tray.BalloonTipIcon = ToolTipIcon.Warning;
         _tray.ShowBalloonTip(8000);
@@ -247,23 +248,13 @@ internal sealed class TrayAppContext : ApplicationContext
     private void UpdateTrayVisual()
     {
         var views = _engine.GetView();
-        int crit = 0, warn = 0;
-        var anyData = false;
-        foreach (var v in views)
-        {
-            if (v.Display is not null) anyData = true;
-            if (v.Health == Health.Crit) crit++;
-            else if (v.Health == Health.Warn && !v.IsStale) warn++;
-        }
-        // Dominic, 28.10.2026: the tray icon shows the mean of all Anthropic week windows
-        // ("wie viel von meinen Opus-Abos ist runter")
-        var week = TrayGauge.WeekFraction(views);
+        var free = TrayGauge.FreePercent(views); // mean of all Claude weeks
+        var dot = TrayGauge.Dot(views, DateTimeOffset.UtcNow);
         var size = Math.Max(16, SystemInformation.SmallIconSize.Width);
-        var pct = week is null ? -1 : (int)Math.Round(week.Value * 100);
-        var key = $"{crit}|{warn}|{anyData}|{size}|{pct}";
+        var key = $"{free}|{dot}|{size}";
         if (key == _iconKey) return;
 
-        var icon = IconFactory.Create(crit, warn, anyData, size, week, out var handle);
+        var icon = IconFactory.Create(free, dot, size, out var handle);
         _tray.Icon = icon;
         IconFactory.Destroy(_iconHandle); // the shell keeps its own copy
         _iconHandle = handle;

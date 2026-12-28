@@ -2,7 +2,107 @@
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              x:Class="InsightTokenWatcher.Linux.App"
              RequestedThemeVariant="Dark">
+  <Application.Resources>
+    <!-- the Fluent controls in the look of the Windows app (Ui.cs has the same values) -->
+    <LinearGradientBrush x:Key="GlassButton" StartPoint="0%,0%" EndPoint="0%,100%">
+      <GradientStop Color="#20FFFFFF" Offset="0"/>
+      <GradientStop Color="#0EFFFFFF" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="GlassButtonHover" StartPoint="0%,0%" EndPoint="0%,100%">
+      <GradientStop Color="#3AFFFFFF" Offset="0"/>
+      <GradientStop Color="#22FFFFFF" Offset="1"/>
+    </LinearGradientBrush>
+    <LinearGradientBrush x:Key="LightButton" StartPoint="0%,0%" EndPoint="0%,100%">
+      <GradientStop Color="#FFFFFF" Offset="0"/>
+      <GradientStop Color="#DDE2E6" Offset="1"/>
+    </LinearGradientBrush>
+    <CornerRadius x:Key="ControlCornerRadius">8</CornerRadius>
+    <CornerRadius x:Key="OverlayCornerRadius">10</CornerRadius>
+    <SolidColorBrush x:Key="TextControlBackground">#B4000000</SolidColorBrush>
+    <SolidColorBrush x:Key="TextControlBackgroundPointerOver">#B4000000</SolidColorBrush>
+    <SolidColorBrush x:Key="TextControlBackgroundFocused">#B4000000</SolidColorBrush>
+    <SolidColorBrush x:Key="TextControlBorderBrush">#3E424A</SolidColorBrush>
+    <SolidColorBrush x:Key="TextControlBorderBrushPointerOver">#6A707A</SolidColorBrush>
+    <SolidColorBrush x:Key="TextControlBorderBrushFocused">#F6F7F8</SolidColorBrush>
+    <SolidColorBrush x:Key="TextControlPlaceholderForeground">#B0B7C0</SolidColorBrush>
+    <SolidColorBrush x:Key="TextControlPlaceholderForegroundPointerOver">#B0B7C0</SolidColorBrush>
+    <SolidColorBrush x:Key="TextControlPlaceholderForegroundFocused">#B0B7C0</SolidColorBrush>
+    <StaticResource x:Key="ComboBoxBackground" ResourceKey="GlassButton"/>
+    <StaticResource x:Key="ComboBoxBackgroundPointerOver" ResourceKey="GlassButtonHover"/>
+    <SolidColorBrush x:Key="ComboBoxBorderBrush">#1EFFFFFF</SolidColorBrush>
+    <SolidColorBrush x:Key="ComboBoxBorderBrushPointerOver">#1EFFFFFF</SolidColorBrush>
+    <SolidColorBrush x:Key="ComboBoxDropDownBackground">#202328</SolidColorBrush>
+    <SolidColorBrush x:Key="ComboBoxDropDownBorderBrush">#3E424A</SolidColorBrush>
+    <StaticResource x:Key="ButtonBackground" ResourceKey="GlassButton"/>
+    <StaticResource x:Key="ButtonBackgroundPointerOver" ResourceKey="GlassButtonHover"/>
+    <SolidColorBrush x:Key="ButtonBackgroundPressed">#38000000</SolidColorBrush>
+    <SolidColorBrush x:Key="ButtonBackgroundDisabled">#0CFFFFFF</SolidColorBrush>
+    <SolidColorBrush x:Key="ButtonForegroundDisabled">#B0B7C0</SolidColorBrush>
+    <SolidColorBrush x:Key="ToggleSwitchFillOn">#A8E10C</SolidColorBrush>
+    <SolidColorBrush x:Key="ToggleSwitchFillOnPointerOver">#B7EC2A</SolidColorBrush>
+    <SolidColorBrush x:Key="ToggleSwitchFillOnPressed">#9BCF0B</SolidColorBrush>
+    <SolidColorBrush x:Key="ToggleSwitchKnobFillOn">#FFFFFF</SolidColorBrush>
+    <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPointerOver">#FFFFFF</SolidColorBrush>
+    <SolidColorBrush x:Key="ToggleSwitchKnobFillOnPressed">#FFFFFF</SolidColorBrush>
+  </Application.Resources>
   <Application.Styles>
     <FluentTheme />
+    <Style Selector="Button">
+      <Setter Property="Height" Value="33"/>
+      <Setter Property="Padding" Value="16,0"/>
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter Property="Foreground" Value="#F6F7F8"/>
+      <Setter Property="BorderBrush" Value="#1EFFFFFF"/>
+      <Setter Property="BorderThickness" Value="1"/>
+      <Setter Property="HorizontalContentAlignment" Value="Center"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="Button.light">
+      <Setter Property="Background" Value="{StaticResource LightButton}"/>
+      <Setter Property="Foreground" Value="#101216"/>
+    </Style>
+    <Style Selector="Button.light:pointerover /template/ ContentPresenter">
+      <Setter Property="Background" Value="White"/>
+      <Setter Property="Foreground" Value="#101216"/>
+    </Style>
+    <Style Selector="Button.danger">
+      <Setter Property="Foreground" Value="#FFBDB7"/>
+    </Style>
+    <Style Selector="Button.danger:pointerover /template/ ContentPresenter">
+      <Setter Property="Foreground" Value="#FFBDB7"/>
+    </Style>
+    <Style Selector="TextBox">
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="Padding" Value="11,0"/>
+      <Setter Property="VerticalContentAlignment" Value="Center"/>
+    </Style>
+    <Style Selector="ComboBox">
+      <Setter Property="FontSize" Value="13"/>
+      <Setter Property="Height" Value="34"/>
+      <Setter Property="Padding" Value="11,0"/>
+      <Setter Property="HorizontalAlignment" Value="Stretch"/>
+    </Style>
+    <Style Selector="ToggleSwitch">
+      <Setter Property="OnContent" Value="{x:Null}"/>
+      <Setter Property="OffContent" Value="{x:Null}"/>
+      <Setter Property="MinWidth" Value="0"/>
+    </Style>
+    <Style Selector="ListBox">
+      <Setter Property="Background" Value="Transparent"/>
+      <Setter Property="Padding" Value="0"/>
+    </Style>
+    <Style Selector="ListBoxItem">
+      <Setter Property="Height" Value="31"/>
+      <Setter Property="Padding" Value="10,0"/>
+      <Setter Property="CornerRadius" Value="8"/>
+    </Style>
+    <Style Selector="ListBoxItem:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#14FFFFFF"/>
+    </Style>
+    <Style Selector="ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+      <Setter Property="Background" Value="#22FFFFFF"/>
+    </Style>
   </Application.Styles>
 </Application>

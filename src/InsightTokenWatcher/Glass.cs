@@ -4,9 +4,9 @@ using Microsoft.Win32;
 namespace InsightTokenWatcher;
 
 /// <summary>
-/// "Glass": the popup as a translucent pane over the desktop. DWM blurs what lies behind the
-/// window; <see cref="GlassSurface"/> gives the popup's dark surfaces an alpha below 1 so the
-/// blur shows through, while text, bars and icons stay opaque.
+/// "Glass": a window as a translucent pane over the desktop. DWM blurs what lies behind it;
+/// <see cref="GlassSurface"/> gives the dark surfaces an alpha below 1 so the blur shows
+/// through, while text, bars and icons stay opaque.
 ///
 /// The blur comes from the accent policy (SetWindowCompositionAttribute). It is undocumented,
 /// but it is the only backdrop that works for a window that never gets activated: the
@@ -15,75 +15,8 @@ namespace InsightTokenWatcher;
 /// </summary>
 internal static class Glass
 {
-    /// <summary>Switched on by the app (setting and <see cref="Supported"/>) before the popup is created.</summary>
+    /// <summary>Switched on by the app (setting and <see cref="Supported"/>); read when a window gets its handle.</summary>
     public static bool Enabled { get; set; }
-
-    // Opacity of the surfaces over the blurred backdrop. The pane shows the most; cards are
-    // more solid because they carry the small text, tinted cards the most (red and amber text).
-    // The values follow the brightness behind the popup (Adapt): over a dark desktop the glass
-    // is clearly translucent, over a white window it closes up so far that text keeps 4.5:1.
-    public static float PaneAlpha { get; private set; }
-    public static float CardAlpha { get; private set; }
-    public static float TintSoftAlpha { get; private set; }
-    public static float TintStrongAlpha { get; private set; }
-    public static float TintBlockedAlpha { get; private set; }
-
-    /// <summary>Relative luminance (0..1) the current opacities were computed for.</summary>
-    public static double BackdropLuminance { get; private set; } = -1;
-
-    static Glass() => Adapt(1); // until measured: assume the worst case, a white window
-
-    private const double MinContrast = 4.6;
-    private const float PaneMin = 0.52f, CardMin = 0.66f, TintSoftMin = 0.78f, TintStrongMin = 0.82f, TintBlockedMin = 0.82f;
-
-    /// <summary>
-    /// Sets the opacities for a backdrop of the given luminance: for each surface the lowest
-    /// opacity at which its weakest text colour still has <see cref="MinContrast"/> – but never
-    /// below a minimum, so the surfaces stay recognisable. Returns false when nothing changed
-    /// noticeably (no repaint needed).
-    /// </summary>
-    public static bool Adapt(double luminance)
-    {
-        luminance = Math.Clamp(luminance, 0, 1);
-        var grey = ToLevel(luminance);
-        var strongTint = Over(30, Theme.Warn, Theme.Card);
-        var softTint = Over(20, Theme.Warn, Theme.Card);
-        var blockedTint = Over(40, Theme.Crit, Theme.Card);
-        var pane = Solve(Theme.Bg, grey, PaneMin, GlassText.Faint);
-        var card = Solve(Theme.Card, grey, CardMin, GlassText.Faint, GlassText.Crit);
-        var soft = Math.Max(card, Solve(softTint, grey, TintSoftMin, GlassText.Crit));
-        var strong = Math.Max(soft, Solve(strongTint, grey, TintStrongMin, GlassText.Crit));
-        var blocked = Math.Max(card, Solve(blockedTint, grey, TintBlockedMin, GlassText.Crit));
-        var changed = Math.Abs(pane - PaneAlpha) > 0.015f || Math.Abs(card - CardAlpha) > 0.015f ||
-                      Math.Abs(soft - TintSoftAlpha) > 0.015f || Math.Abs(strong - TintStrongAlpha) > 0.015f ||
-                      Math.Abs(blocked - TintBlockedAlpha) > 0.015f;
-        if (!changed && BackdropLuminance >= 0) return false;
-        (PaneAlpha, CardAlpha, TintSoftAlpha, TintStrongAlpha, TintBlockedAlpha) = (pane, card, soft, strong, blocked);
-        BackdropLuminance = luminance;
-        return true;
-    }
-
-    private static float Solve(Color surface, double grey, float min, params Color[] texts)
-    {
-        bool Enough(double alpha)
-        {
-            var under = Luminance(surface.R * alpha + grey * (1 - alpha), surface.G * alpha + grey * (1 - alpha),
-                surface.B * alpha + grey * (1 - alpha));
-            return texts.All(t => (Luminance(t.R, t.G, t.B) + 0.05) / (under + 0.05) >= MinContrast);
-        }
-        if (Enough(min)) return min;
-        double lo = min, hi = 1;
-        for (var i = 0; i < 14; i++)
-        {
-            var mid = (lo + hi) / 2;
-            if (Enough(mid)) hi = mid; else lo = mid;
-        }
-        return (float)hi;
-    }
-
-    private static Color Over(int alpha, Color veil, Color under) => Color.FromArgb(
-        under.R + (veil.R - under.R) * alpha / 255, under.G + (veil.G - under.G) * alpha / 255,
-        under.B + (veil.B - under.B) * alpha / 255);
 
     private static double Linear(double v)
     {
@@ -92,6 +25,9 @@ internal static class Glass
     }
 
     internal static double Luminance(double r, double g, double b) => 0.2126 * Linear(r) + 0.7152 * Linear(g) + 0.0722 * Linear(b);
+    internal static double Luminance(Color c) => Luminance(c.R, c.G, c.B);
+
+    internal static double Contrast(Color text, double under) => (Luminance(text) + 0.05) / (under + 0.05);
 
     /// <summary>The grey level (0..255) with the given relative luminance.</summary>
     internal static double ToLevel(double luminance) =>
@@ -215,20 +151,99 @@ internal static class Glass
     }
 }
 
-/// <summary>Popup text colours on glass (see <see cref="Theme.GlassPalette"/>).</summary>
-internal static class GlassText
+/// <summary>
+/// How translucent one window is. The opacities follow the brightness behind it: over a dark
+/// desktop the glass is clearly translucent, over a white window it closes up so far that the
+/// weakest text keeps 4.6:1. One instance per window – overview and settings can sit over
+/// different backgrounds.
+/// </summary>
+internal sealed class GlassLook
 {
-    public static readonly Color Muted = Color.FromArgb(198, 204, 214);
-    public static readonly Color Faint = Color.FromArgb(179, 186, 198);
-    public static readonly Color Stale = Color.FromArgb(160, 167, 180);
-    public static readonly Color Warn = Color.FromArgb(255, 189, 82);
-    public static readonly Color Crit = Color.FromArgb(255, 145, 139);
+    /// <summary>The surfaces from dark to light with the text that has to stay legible on them.</summary>
+    private static readonly (string name, Color color, float min, Color[] texts)[] Surfaces =
+    {
+        ("pane", Theme.Bg, 0.52f, new[] { Theme.Muted }),
+        ("panel", Theme.Panel, 0.64f, new[] { Theme.Muted, Theme.Warn, Theme.Bad, Theme.Greyed }),
+        ("raised", Theme.Raised, 0.70f, new[] { Theme.Text, Theme.Muted, Theme.Warn, Theme.Bad })
+    };
+
+    private readonly float[] _alpha = new float[Surfaces.Length];
+
+    public GlassLook() => Adapt(1); // until measured: assume the worst case, a white window
+
+    /// <summary>Relative luminance (0..1) the current opacities were computed for.</summary>
+    public double Backdrop { get; private set; } = -1;
+
+    /// <summary>
+    /// Opacity per brightness (0..255) of a surface pixel. The surfaces lie on one line of
+    /// neutral greys; between two of them the opacity is interpolated, so gradients and
+    /// anti-aliased panel corners stay smooth.
+    /// </summary>
+    public byte[] Table { get; } = new byte[256];
+
+    /// <summary>The line through colour space, see <see cref="GlassSurface"/>. It starts at black.</summary>
+    public static readonly Color[] Line = Surfaces.Select(s => s.color).Prepend(Color.Black).ToArray();
+
+    /// <summary>Sets the opacities for a backdrop of the given luminance. False when nothing
+    /// changed noticeably (no repaint needed).</summary>
+    public bool Adapt(double luminance)
+    {
+        luminance = Math.Clamp(luminance, 0, 1);
+        var grey = Glass.ToLevel(luminance);
+        var next = Surfaces.Select(s => Solve(s.color, grey, s.min, s.texts)).ToArray();
+        for (var i = 1; i < next.Length; i++) next[i] = Math.Max(next[i], next[i - 1]);
+        if (Backdrop >= 0 && !next.Where((a, i) => Math.Abs(a - _alpha[i]) > 0.015f).Any()) return false;
+        next.CopyTo(_alpha, 0);
+        Backdrop = luminance;
+        // Black is opaque: text on light buttons must not be see-through, and the groove of a bar
+        // has to stay darker than its panel, also over a white window.
+        var knots = Surfaces.Select((s, i) => (at: GlassSurface.Brightness(s.color), alpha: (double)_alpha[i])).Prepend((at: 0, alpha: 1.0)).ToArray();
+        for (var v = 0; v < 256; v++)
+        {
+            var k = Math.Max(1, Array.FindIndex(knots, x => x.at >= v) is var i && i < 0 ? knots.Length - 1 : i);
+            var t = Math.Clamp((v - knots[k - 1].at) / (double)(knots[k].at - knots[k - 1].at), 0, 1);
+            Table[v] = (byte)Math.Round(255 * (knots[k - 1].alpha + (knots[k].alpha - knots[k - 1].alpha) * t));
+        }
+        return true;
+    }
+
+    private static float Solve(Color surface, double grey, float min, Color[] texts)
+    {
+        bool Enough(double alpha)
+        {
+            double C(double v) => v * alpha + grey * (1 - alpha);
+            var under = Glass.Luminance(C(surface.R), C(surface.G), C(surface.B));
+            return texts.All(t => Glass.Contrast(t, under) >= 4.6);
+        }
+        if (Enough(min)) return min;
+        double lo = min, hi = 1;
+        for (var i = 0; i < 14; i++)
+        {
+            var mid = (lo + hi) / 2;
+            if (Enough(mid)) hi = mid; else lo = mid;
+        }
+        return (float)hi;
+    }
+
+    /// <summary>Opacities and the weakest text contrast for the current backdrop (render harness, probe).</summary>
+    public string Report()
+    {
+        var grey = Glass.ToLevel(Backdrop);
+        var min = Surfaces.SelectMany((s, i) =>
+        {
+            double C(double v) => v * _alpha[i] + grey * (1 - _alpha[i]);
+            var under = Glass.Luminance(C(s.color.R), C(s.color.G), C(s.color.B));
+            return s.texts.Select(t => Glass.Contrast(t, under));
+        }).Min();
+        return string.Create(System.Globalization.CultureInfo.InvariantCulture,
+            $"luminance={Backdrop:0.00} opacity {string.Join(" ", Surfaces.Select((s, i) => $"{s.name}={_alpha[i]:0.00}"))} min contrast={min:0.00} (expect >= 4.5)");
+    }
 }
 
 /// <summary>
-/// Frame buffer for the glass look: a 32-bit DIB the popup paints into with its normal (opaque)
+/// Frame buffer for the glass look: a 32-bit DIB a control paints into with its normal (opaque)
 /// drawing code. <see cref="Present"/> then derives the alpha channel from each pixel's colour –
-/// pixels in a surface colour (pane, card, tinted card, bar track) become translucent with that
+/// pixels in a surface colour (pane, panel, raised element) become translucent with that
 /// surface's opacity, everything else (text, bars, icons) stays opaque – and copies the buffer
 /// to the window including that alpha. Text keeps its ClearType rendering, because it is drawn
 /// onto an opaque surface first.
@@ -260,57 +275,32 @@ internal sealed class GlassSurface : IDisposable
     private IntPtr _dc, _bitmap, _previous, _bits;
     private Size _size;
     private int[] _pixels = Array.Empty<int>();
-    private readonly byte[] _alpha;   // 32×32×32 colours → alpha
 
-    /// <param name="ramps">Surface colours with their opacity, as lines through colour space:
-    /// each ramp lists colours that blend into each other on screen (pane → card → hovered card;
-    /// pane → tinted card). A pixel takes the opacity of the nearest point on a ramp.</param>
-    public GlassSurface(IReadOnlyList<IReadOnlyList<(Color color, float alpha)>> ramps)
+    /// <summary>How much a colour (32×32×32) is content: 0 = on the line of the surface colours,
+    /// 255 = far away from it and therefore opaque.</summary>
+    private static readonly byte[] Content = BuildContent();
+
+    private static byte[] BuildContent()
     {
-        _alpha = BuildTable(ramps);
-    }
-
-    /// <summary>
-    /// Alpha per colour. The surfaces are not isolated points: card corners are anti-aliased
-    /// against the pane, shadows darken towards black, and the neutral greys (pane, card, hover,
-    /// bar track) all lie on one line. So opacity is interpolated ALONG each ramp; single points
-    /// or lines from the pane to every surface made neighbours steal each other's opacity
-    /// (measured: pane 0.92 instead of 0.80, card 0.82 instead of 0.87).
-    /// </summary>
-    internal static byte[] BuildTable(IReadOnlyList<IReadOnlyList<(Color color, float alpha)>> ramps)
-    {
-        var segments = new List<(double[] a, double[] b, double alphaA, double alphaB)>();
-        static double[] V(Color c) => new double[] { c.R, c.G, c.B };
-        foreach (var ramp in ramps)
-            for (var i = 1; i < ramp.Count; i++)
-                segments.Add((V(ramp[i - 1].color), V(ramp[i].color), ramp[i - 1].alpha, ramp[i].alpha));
-
+        var line = GlassLook.Line.Select(c => new double[] { c.R, c.G, c.B }).ToArray();
         var table = new byte[32 * 32 * 32];
-        for (var r = 0; r < 32; r++)
-            for (var g = 0; g < 32; g++)
-                for (var b = 0; b < 32; b++)
-                {
-                    double[] c = { r * 8 + 4, g * 8 + 4, b * 8 + 4 };
-                    double best = double.MaxValue, bestAlpha = 1;
-                    foreach (var (p, q, alphaP, alphaQ) in segments)
-                    {
-                        double dx = q[0] - p[0], dy = q[1] - p[1], dz = q[2] - p[2];
-                        var len2 = dx * dx + dy * dy + dz * dz;
-                        var t = len2 <= 0 ? 0 : Math.Clamp(((c[0] - p[0]) * dx + (c[1] - p[1]) * dy + (c[2] - p[2]) * dz) / len2, 0, 1);
-                        double ex = c[0] - (p[0] + t * dx), ey = c[1] - (p[1] + t * dy), ez = c[2] - (p[2] + t * dz);
-                        var d = Math.Sqrt(ex * ex + ey * ey + ez * ez);
-                        if (d >= best) continue;
-                        best = d;
-                        bestAlpha = alphaP + (alphaQ - alphaP) * t;
-                    }
-                    var ramp = Math.Clamp((best - Near) / (Far - Near), 0, 1);
-                    table[(r << 10) | (g << 5) | b] = (byte)Math.Round(255 * (bestAlpha + (1 - bestAlpha) * ramp));
-                }
+        for (var i = 0; i < table.Length; i++)
+        {
+            double[] c = { (i >> 10) * 8 + 4, ((i >> 5) & 31) * 8 + 4, (i & 31) * 8 + 4 };
+            var best = double.MaxValue;
+            for (var s = 1; s < line.Length; s++)
+            {
+                double[] p = line[s - 1], d = line[s].Zip(p, (q, o) => q - o).ToArray();
+                var t = Math.Clamp(d.Select((x, k) => x * (c[k] - p[k])).Sum() / d.Sum(x => x * x), 0, 1);
+                best = Math.Min(best, Math.Sqrt(d.Select((x, k) => Math.Pow(c[k] - p[k] - t * x, 2)).Sum()));
+            }
+            table[i] = (byte)Math.Round(255 * Math.Clamp((best - Near) / (Far - Near), 0, 1));
+        }
         return table;
     }
 
-    /// <summary>Opacity (0..255) the table assigns to a colour (render harness).</summary>
-    public int AlphaOf(Color c) => _alpha[((c.R >> 3) << 10) | ((c.G >> 3) << 5) | (c.B >> 3)];
+    private static int Brightness(int r, int g, int b) => (r * 77 + g * 150 + b * 29) >> 8;
+    public static int Brightness(Color c) => Brightness(c.R, c.G, c.B);
 
     /// <summary>Graphics over the buffer (dispose it before <see cref="Present"/>).</summary>
     public Graphics Begin(Size size)
@@ -335,31 +325,37 @@ internal sealed class GlassSurface : IDisposable
     }
 
     /// <summary>Applies the alpha channel and copies the frame to <paramref name="target"/>.</summary>
-    public void Present(IntPtr target)
+    /// <param name="table"><see cref="GlassLook.Table"/>; null = opaque window.</param>
+    public void Present(IntPtr target, byte[]? table)
     {
-        ApplyAlpha();
+        if (table is not null) ApplyAlpha(table); else GdiFlush();
         BitBlt(target, 0, 0, _size.Width, _size.Height, _dc, 0, 0, SRCCOPY);
     }
 
     /// <summary>The finished frame as premultiplied ARGB pixels (render harness).</summary>
-    public int[] Frame()
+    public int[] Frame(byte[] table)
     {
-        ApplyAlpha();
+        ApplyAlpha(table);
         return _pixels;
     }
 
-    private void ApplyAlpha()
+    private void ApplyAlpha(byte[] table)
     {
         GdiFlush();
         var n = _pixels.Length;
         Marshal.Copy(_bits, _pixels, 0, n);
-        var table = _alpha;
         var px = _pixels;
         for (var i = 0; i < n; i++)
         {
             var p = px[i];
             int b = p & 0xFF, g = (p >> 8) & 0xFF, r = (p >> 16) & 0xFF;
-            int a = table[((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)];
+            int content = Content[((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3)];
+            var a = 255;
+            if (content < 255)
+            {
+                a = table[Brightness(r, g, b)];
+                a += (255 - a) * content / 255;
+            }
             // premultiplied, as DWM expects it
             px[i] = a == 255
                 ? p | unchecked((int)0xFF000000)

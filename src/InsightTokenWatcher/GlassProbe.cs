@@ -1,8 +1,8 @@
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
-using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Text;
+using InsightTokenWatcher.Core;
 using InsightTokenWatcher.Demo;
 
 namespace InsightTokenWatcher;
@@ -10,10 +10,11 @@ namespace InsightTokenWatcher;
 /// <summary>
 /// On-screen check of the glass look, which no offscreen render can show (DWM draws the
 /// backdrop):
-///   InsightTokenWatcher.exe --glass-probe &lt;outDir&gt; [--scenes shapes,sheet,white,dark,solid]
-/// Opens a test backdrop in the corner of the primary screen, puts the popup (demo data) on
-/// top without activating it – like the real hover popup –, saves a screenshot of exactly that
-/// area per scene and closes again. Needs an unlocked interactive session. Scenes: crisp colour
+///   InsightTokenWatcher.exe --glass-probe &lt;outDir&gt; [--scenes shapes,open-sheet,settings-white,menu-dark,solid]
+/// Opens a test backdrop in the corner of the primary screen, puts one window with demo data on
+/// top without activating it – the overview, or with a prefix the overview with an opened row,
+/// the settings or the tray menu –, saves a screenshot of exactly that area per scene and closes
+/// again. Needs an unlocked interactive session. Scenes: crisp colour
 /// shapes on a dark desktop; the same with a white document behind the lower third; a white
 /// window; a dark desktop; "solid" = shapes with the glass switched off.
 /// </summary>
@@ -42,11 +43,11 @@ internal static class GlassProbe
 
     /// <summary>
     /// The screenshot must show nothing but the probe's own two windows: every grid point of the
-    /// area has to belong to the backdrop or the popup. Anything else (another window on top, a
+    /// area has to belong to the backdrop or the window under test. Anything else (another window on top, a
     /// notification) and no picture is taken – it would contain the user's screen content.
     /// Returns the window classes found in the way (never titles).
     /// </summary>
-    private static List<string> ForeignWindows(Rectangle area, IntPtr back, IntPtr popup)
+    private static List<string> ForeignWindows(Rectangle area, IntPtr back, IntPtr window)
     {
         var found = new List<string>();
         var step = Theme.S(20);
@@ -54,7 +55,7 @@ internal static class GlassProbe
             for (var x = area.Left + 2; x < area.Right; x += step)
             {
                 var root = GetAncestor(WindowFromPoint(new Point(x, y)), GaRoot);
-                if (root == back || root == popup) continue;
+                if (root == back || root == window) continue;
                 var cls = new StringBuilder(128);
                 GetClassName(root, cls, cls.Capacity);
                 var name = (cls.Length == 0 ? "?" : cls.ToString()) + $"@{x - area.Left},{y - area.Top}";
@@ -80,7 +81,7 @@ internal static class GlassProbe
         {
             foreach (var name in modes.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             {
-                Glass.Enabled = name != "solid";
+                Glass.Enabled = name != "solid"; // settings-solid switches it off while the window is open
                 report.AppendLine($"{name}: {Shoot(name, Path.Combine(outDir, $"probe_{name}.png"))}");
             }
         }
@@ -93,29 +94,45 @@ internal static class GlassProbe
         return 0;
     }
 
-    private static string Shoot(string scene, string path)
+    /// <summary>The window under test, filled with demo data.</summary>
+    private static GlassForm Create(string subject)
     {
-        using var popup = new PopupForm();
-        popup.SetData(DemoData.Build(DateTimeOffset.UtcNow, 0));
+        var views = DemoData.Build(DateTimeOffset.UtcNow, 0);
+        if (subject == "menu") return new GlassMenu(RenderHarness.MenuDemo, 0) { Quiet = true };
+        if (subject == "settings")
+        {
+            // a throw-away configuration: never the one of the user
+            ConfigStore.AppDirOverride = _tempDir = Directory.CreateTempSubdirectory("itw-probe").FullName;
+            var host = new UiSaveRepro.Host();
+            foreach (var v in views) host.Store.UpsertAccount(v.Config, v.Config.Name == "Groq" ? null : "demo-key");
+            var form = new SettingsForm(host) { Quiet = true };
+            form.Select(views[1].Config.Id);
+            return form;
+        }
+        var popup = new PopupForm();
+        popup.SetData(views);
+        popup.Canvas.Pinned = true;
+        popup.Size = new Size(Theme.S(PopupCanvas.LogicalWidth), popup.Canvas.DesiredHeight);
+        if (subject == "open")
+        {
+            popup.Canvas.Toggle(popup.Canvas.Overview.Rows.First().View.Config.Id);
+            popup.Height = popup.Canvas.DesiredHeight;
+        }
+        return popup;
+    }
+
+    private static string? _tempDir;
+
+    private static string Shoot(string name, string path)
+    {
+        var parts = name.Split('-');
+        var scene = parts[^1];
+        using var window = Create(parts.Length > 1 ? parts[0] : "popup");
         var wa = Screen.PrimaryScreen!.WorkingArea;
         var margin = Theme.S(64);
-        var w = Theme.S(popup.Canvas.LogicalWidth);
-        var h = Math.Min(popup.Canvas.DesiredHeight, wa.Height - 2 * margin - Theme.S(24));
+        window.Height = Math.Min(window.Height, wa.Height - 2 * margin - Theme.S(24));
         // top left: notifications live in the bottom right corner and would block the screenshot
-        var area = new Rectangle(wa.Left + Theme.S(12), wa.Top + Theme.S(12), w + 2 * margin, h + 2 * margin);
-
-        using var back = new ProbeBackdrop { Bounds = area, Scene = scene };
-        back.Show();
-        SetWindowPos(back.Handle, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
-        for (var i = 0; i < 12; i++) // the backdrop must be on screen before the popup measures it
-        {
-            Application.DoEvents();
-            Thread.Sleep(25);
-        }
-        popup.PreferredLocation = new Point(area.X + margin, area.Y + margin);
-        popup.Canvas.Pinned = true; // no auto-hide while the mouse is elsewhere
-        popup.ShowAt(new Point(area.X + area.Width / 2, area.Bottom));
-        popup.Height = h;
+        var area = new Rectangle(wa.Left + Theme.S(12), wa.Top + Theme.S(12), window.Width + 2 * margin, window.Height + 2 * margin);
 
         void Pump(int frames)
         {
@@ -126,16 +143,34 @@ internal static class GlassProbe
             }
         }
 
-        // both on top of everything else, the popup above the backdrop – without taking the focus
+        using var back = new ProbeBackdrop { Bounds = area, Scene = scene };
+        back.Show();
         SetWindowPos(back.Handle, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
-        SetWindowPos(popup.Handle, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+        Pump(12); // the backdrop must be on screen before the window measures it
+        window.Location = new Point(area.X + margin, area.Y + margin);
+        window.AdaptGlass(around: false);
+        window.Show();
+
+        // both on top of everything else, the window above the backdrop – without taking the focus
+        SetWindowPos(back.Handle, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+        SetWindowPos(window.Handle, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+        if (window is SettingsForm form)
+        {
+            if (scene == "solid")
+            {
+                Glass.Enabled = false;
+                form.ReapplyGlass();
+                SetWindowPos(window.Handle, HwndTopmost, 0, 0, 0, 0, SwpNoMove | SwpNoSize | SwpNoActivate);
+            }
+            form.DemoTyping(select: scene != "white");
+        }
         Pump(60); // let DWM compose the backdrop
 
-        var foreign = ForeignWindows(area, back.Handle, popup.Handle);
+        var foreign = ForeignWindows(area, back.Handle, window.Handle);
         for (var attempt = 0; attempt < 8 && foreign.Count > 0; attempt++) // e.g. a notification: wait for it to go
         {
             Pump(30);
-            foreign = ForeignWindows(area, back.Handle, popup.Handle);
+            foreign = ForeignWindows(area, back.Handle, window.Handle);
         }
         string shot;
         if (foreign.Count > 0)
@@ -150,12 +185,12 @@ internal static class GlassProbe
             bmp.Save(path, ImageFormat.Png);
             shot = "screenshot ok";
         }
-        var alphas = string.Create(CultureInfo.InvariantCulture,
-            $"luminance={Glass.BackdropLuminance:0.000} alphas={Glass.PaneAlpha:0.00}/{Glass.CardAlpha:0.00}/{Glass.TintSoftAlpha:0.00}/{Glass.TintStrongAlpha:0.00}/{Glass.TintBlockedAlpha:0.00}");
-        var info = $"{shot}; {alphas}; {popup.GlassLog} glassActive={popup.Canvas.GlassActive} popup={popup.Bounds} " +
+        var info = $"{shot}; {window.Look.Report()}; {window.GlassLog} glassActive={window.GlassActive} window={window.Bounds} " +
                    $"backdrop={back.Bounds} visible={IsWindowVisible(back.Handle)} paints={back.Paints} " +
-                   $"foreground={(GetForegroundWindow() == popup.Handle ? "popup" : "other")}";
-        popup.Hide();
+                   $"foreground={(GetForegroundWindow() == window.Handle ? "probe" : "other")}";
+        window.Hide();
+        if (_tempDir is not null) Directory.Delete(_tempDir, true);
+        _tempDir = null;
         back.Hide();
         Application.DoEvents();
         return info;

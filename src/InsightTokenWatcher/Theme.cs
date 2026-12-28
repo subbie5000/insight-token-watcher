@@ -1,73 +1,43 @@
 using System.Drawing.Text;
-using InsightTokenWatcher.Core;
 
 namespace InsightTokenWatcher;
 
+/// <summary>Palette, sizes and fonts – the same on glass and on the opaque fallback.</summary>
 internal static class Theme
 {
-    // ---- palette (dark, v6 lime accent) ----
-    public static readonly Color Bg = Color.FromArgb(17, 19, 23);
-    public static readonly Color Card = Color.FromArgb(28, 31, 38);
-    public static readonly Color CardBorder = Color.FromArgb(52, 56, 66);
-    public static readonly Color RowHover = Color.FromArgb(27, 30, 37);
-    public static readonly Color Divider = Color.FromArgb(34, 37, 45);
-    public static readonly Color Text = Color.FromArgb(232, 233, 237);
-    public static readonly Color Muted = Color.FromArgb(162, 168, 180);  // ≈ 7.5:1 on Bg
-    public static readonly Color Faint = Color.FromArgb(128, 134, 146);  // ≈ 5:1 on Bg (WCAG AA for small text)
-    public static readonly Color Stale = Color.FromArgb(104, 110, 122);
-    public static readonly Color TrackOnCard = Color.FromArgb(58, 63, 75);   // bar track on a row card
-    public static readonly Color HoverBorder = Color.FromArgb(88, 94, 110);
-    public static readonly Color ButtonHover = Color.FromArgb(38, 42, 51);
+    // ---- surfaces, dark to light (translucent on glass, see GlassLook) ----
+    public static readonly Color Bg = Color.FromArgb(17, 19, 23);         // the pane
+    public static readonly Color Panel = Color.FromArgb(32, 35, 40);      // group panel on it
+    public static readonly Color Raised = Color.FromArgb(56, 60, 66);     // button, selected or opened row
+    public static readonly Color Field = Color.FromArgb(11, 12, 14);      // text field, set into its panel
+    public static readonly Color Border = Color.FromArgb(62, 66, 74);
 
-    public static readonly Color Ok = Color.FromArgb(168, 225, 12);   // lime (v6)
-    public static readonly Color Warn = Color.FromArgb(245, 181, 46);
-    public static readonly Color Crit = Color.FromArgb(240, 82, 82);
-    public static readonly Color Unknown = Color.FromArgb(110, 118, 130);
+    // white and black veils the surfaces are built from
+    public static readonly Color PanelVeil = Color.FromArgb(17, 255, 255, 255);
+    public static readonly Color HoverVeil = Color.FromArgb(20, 255, 255, 255);
+    public static readonly Color OpenVeil = Color.FromArgb(13, 255, 255, 255);
+    public static readonly Color SelectVeil = Color.FromArgb(34, 255, 255, 255);
+    public static readonly Color Edge = Color.FromArgb(30, 255, 255, 255);   // light catching an upper edge
+    public static readonly Color Rim = Color.FromArgb(15, 255, 255, 255);    // outline of a surface
+    public static readonly Color Groove = Color.FromArgb(180, 0, 0, 0);      // bar track, switched-off toggle
 
-    public static Color ForHealth(Health h) => h switch
-    {
-        Health.Ok => Ok,
-        Health.Warn => Warn,
-        Health.Crit => Crit,
-        _ => Unknown
-    };
+    // ---- text ----
+    public static readonly Color Text = Color.FromArgb(246, 247, 248);
+    public static readonly Color Muted = Color.FromArgb(211, 216, 222);
+    public static readonly Color Greyed = Color.FromArgb(176, 183, 192);     // account that cannot be measured
+    public static readonly Color OkText = Color.FromArgb(196, 240, 74);
+    public static readonly Color Warn = Color.FromArgb(255, 197, 101);
+    public static readonly Color Bad = Color.FromArgb(255, 189, 183);
+    public static readonly Color Ink = Color.Black;                          // text on light elements (opaque on glass, see GlassLook)
 
-    // ---- popup text ----
-    // On glass the surface behind the text varies with the desktop. Secondary and alarm tones
-    // are brighter there (Glass.Adapt sizes the opacities for exactly these colours); dialogs
-    // and the tray icon keep the base colours.
-    public static bool GlassPalette { get; set; }
-    public static Color PMuted => GlassPalette ? GlassText.Muted : Muted;
-    public static Color PFaint => GlassPalette ? GlassText.Faint : Faint;
-    public static Color PStale => GlassPalette ? GlassText.Stale : Stale;
-    public static Color PWarn => GlassPalette ? GlassText.Warn : Warn;
-    public static Color PCrit => GlassPalette ? GlassText.Crit : Crit;
-
-    /// <summary>All text of a greyed-out row (an account whose token does not work): clearly
-    /// greyer than a normal name, still readable on a neutral card (≥ 4.5:1 opaque, as the old
-    /// values on glass).</summary>
-    public static Color PGreyed => GlassPalette ? GlassText.Stale : Faint;
-
-    public static string HealthLabel(Health h) => h switch
-    {
-        Health.Ok => "OK",
-        Health.Warn => "KNAPP",
-        Health.Crit => "KRITISCH",
-        _ => "–"
-    };
-
-    public static Color ProviderColor(ProviderKind k) => k switch
-    {
-        ProviderKind.Anthropic => Color.FromArgb(217, 119, 87),   // Claude orange
-        ProviderKind.KimiCode => Color.FromArgb(86, 156, 255),
-        ProviderKind.Moonshot => Color.FromArgb(86, 156, 255),
-        ProviderKind.Zai => Color.FromArgb(148, 103, 255),        // violet
-        ProviderKind.DeepSeek => Color.FromArgb(72, 199, 176),    // teal
-        ProviderKind.OpenAi => Color.FromArgb(116, 185, 165),     // green-teal
-        ProviderKind.OpenRouter => Color.FromArgb(230, 126, 80),  // coral
-        ProviderKind.GenericOpenAi => Color.FromArgb(150, 150, 160),
-        _ => Muted
-    };
+    // ---- fills (top, bottom) ----
+    public static readonly (Color, Color) BarFill = (Color.White, Color.FromArgb(188, 197, 205));
+    public static readonly (Color, Color) WarnFill = (Color.FromArgb(255, 218, 148), Color.FromArgb(242, 163, 43));
+    public static readonly (Color, Color) GreyFill = (Color.FromArgb(150, 158, 167), Color.FromArgb(128, 136, 146));
+    public static readonly (Color, Color) LimeFill = (Color.FromArgb(211, 247, 107), Color.FromArgb(168, 225, 12));
+    public static readonly (Color, Color) LightFill = (Color.White, Color.FromArgb(221, 226, 230));
+    public static readonly Color SignalWarn = Color.FromArgb(242, 163, 43);
+    public static readonly Color SignalBad = Color.FromArgb(240, 82, 72);
 
     // ---- DPI ----
     private static float? _dpiScale;
@@ -90,67 +60,50 @@ internal static class Theme
 
     public static int S(float logicalPx) => (int)Math.Round(logicalPx * DpiScale);
 
-    // ---- popup fonts (pixel units, scaled manually → identical on every DPI) ----
-    private static readonly Dictionary<string, Font> PxFonts = new();
+    // ---- fonts (pixel units, scaled manually → identical on every DPI) ----
+    private static readonly Dictionary<string, Font> Fonts = new();
 
-    private static Font Px(float logicalPx, bool semibold = false)
+    private static HashSet<string>? _families;
+    private static bool Has(string family)
     {
-        var key = $"{logicalPx}|{semibold}|{DpiScale}";
-        lock (PxFonts)
+        if (_families is null)
         {
-            if (!PxFonts.TryGetValue(key, out var f))
-                PxFonts[key] = f = new Font(semibold ? "Segoe UI Semibold" : "Segoe UI",
-                    logicalPx * DpiScale, FontStyle.Regular, GraphicsUnit.Pixel);
-            return f;
+            using var fc = new InstalledFontCollection();
+            _families = fc.Families.Select(f => f.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
         }
+        return _families.Contains(family);
     }
 
-    public static Font FTitle => Px(16, true);
-    public static Font FName => Px(13f, true);
-    public static Font FBody => Px(12.5f);
-    public static Font FSmall => Px(11.5f);
-    public static Font FTiny => Px(11f);
-    public static Font FCaps => Px(10.5f, true);
-    public static Font FValue => Px(15f, true);
-    public static Font FBig => Px(17f, true);
-
-    private static string? _iconFamily;
-
-    /// <summary>"Segoe Fluent Icons" (Win 11) or "Segoe MDL2 Assets" (Win 10); null if neither exists.</summary>
-    public static string? IconFamily
+    private static Font Px(float logicalPx, string family)
     {
-        get
-        {
-            if (_iconFamily is null)
-            {
-                using var fc = new InstalledFontCollection();
-                var names = fc.Families.Select(f => f.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
-                _iconFamily = names.Contains("Segoe Fluent Icons") ? "Segoe Fluent Icons"
-                    : names.Contains("Segoe MDL2 Assets") ? "Segoe MDL2 Assets"
-                    : "";
-            }
-            return _iconFamily.Length == 0 ? null : _iconFamily;
-        }
+        var key = $"{logicalPx}|{family}|{DpiScale}";
+        if (!Fonts.TryGetValue(key, out var f))
+            Fonts[key] = f = new Font(family, logicalPx * DpiScale, FontStyle.Regular, GraphicsUnit.Pixel);
+        return f;
     }
 
-    private static Font? _fIcon, _fIconSmall;
-    public static Font FIcon => _fIcon ??= IconFamily is { } fam
-        ? new Font(fam, 14f * DpiScale, FontStyle.Regular, GraphicsUnit.Pixel)
-        : Px(15);
-    public static Font FIconSmall => _fIconSmall ??= IconFamily is { } fam
-        ? new Font(fam, 10.5f * DpiScale, FontStyle.Regular, GraphicsUnit.Pixel)
-        : Px(10.5f);
+    private const string Regular = "Segoe UI", Semibold = "Segoe UI Semibold";
 
-    public const string GlyphRefresh = "\uE72C";
-    public const string GlyphSettings = "\uE713";
-    public const string GlyphPin = "\uE718";
-    public const string GlyphPinned = "\uE840";
-    public const string GlyphClock = "\uE823";   // "Recent": clock with arrow = time until reset
-    public const string GlyphWarning = "\uE7BA";
+    // the display cut has tighter letters at large sizes (Windows 11 only)
+    private static string Display => Has("Segoe UI Variable Display Semib") ? "Segoe UI Variable Display Semib" : Semibold;
 
-    // ---- dialog fonts (points; dialogs use AutoScaleMode.Dpi) ----
-    public static readonly Font TitleFont = new("Segoe UI", 10f, FontStyle.Bold);
-    public static readonly Font NameFont = new("Segoe UI Semibold", 9.5f);
-    public static readonly Font BodyFont = new("Segoe UI", 9f);
-    public static readonly Font SmallFont = new("Segoe UI", 8.25f);
+    public static Font FBig => Px(38, Display);
+    public static Font FHeading => Px(21, Display);
+    public static Font FTitle => Px(18, Display);
+    public static Font FStrong => Px(13.5f, Semibold);
+    public static Font FBody => Px(13.5f, Regular);
+    public static Font FSmall => Px(12.5f, Regular);
+    public static Font FTiny => Px(12, Regular);
+
+    // ---- icons: "Segoe Fluent Icons" (Windows 11) or "Segoe MDL2 Assets" (Windows 10) ----
+    private static string? IconFamily => Has("Segoe Fluent Icons") ? "Segoe Fluent Icons" : Has("Segoe MDL2 Assets") ? "Segoe MDL2 Assets" : null;
+
+    public static Font FIcon => Px(15, IconFamily ?? Regular);
+    public static Font FIconSmall => Px(11, IconFamily ?? Regular);
+
+    /// <summary>The glyph, or a letter on systems without an icon font.</summary>
+    public static string Icon(string glyph, string fallback) => IconFamily is null ? fallback : glyph;
+
+    public const string GlyphRefresh = "\uE72C", GlyphSettings = "\uE713", GlyphPin = "\uE718", GlyphPinned = "\uE840",
+        GlyphClose = "\uE711", GlyphDown = "\uE70D", GlyphCheck = "\uE73E";
 }

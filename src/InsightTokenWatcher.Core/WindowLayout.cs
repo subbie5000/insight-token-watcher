@@ -90,51 +90,6 @@ public static class WindowLayout
         return r;
     }
 
-    /// <summary>
-    /// The model limit that explains a warning when the general windows are fine (e.g. the
-    /// Fable week is used up while 5 h and week have room); null when a general window is
-    /// the reason or nothing is wrong. Lets the row say "FABLE LEER" instead of "KNAPP".
-    /// </summary>
-    public static QuotaWindow? ModelLimitBehind(AccountView v)
-    {
-        if (v.Display is not { } snap) return null;
-        bool Bad(QuotaWindow w) => v.Evals.TryGetValue(w.Key, out var ev) && ev.Health is Health.Warn or Health.Crit;
-        if (snap.Windows.Any(w => w.Scope is null && Bad(w))) return null;
-        return snap.Windows.FirstOrDefault(w => w.Scope is not null && Bad(w));
-    }
-
-    /// <summary>Second line of a healthy row: the provider – or, when that would only repeat
-    /// the account name ("DeepSeek / DeepSeek"), what the account holds.</summary>
-    public static string Subline(AccountConfig cfg, RowLayout layout)
-    {
-        var provider = ProviderInfo.DisplayName(cfg.Provider);
-        var name = cfg.Name.Trim();
-        var repeats = name.Length > 0 && (provider.StartsWith(name, StringComparison.OrdinalIgnoreCase) ||
-                                          name.StartsWith(provider, StringComparison.OrdinalIgnoreCase));
-        if (!repeats) return provider;
-        return layout.Span is { IsBalance: true } ? "Guthaben" : layout.Span is not null ? "Erreichbarkeit" : "Kontingent";
-    }
-
-    /// <summary>
-    /// Share of the window's time that has already passed (0..1): a week that resets in two days
-    /// is 5/7 through. Drawn as a tick on the usage bar – a bar that ends left of the tick is
-    /// below the pace of time. This is the AVERAGE pace since the window started; the forecast
-    /// (burn rate of the last hour) stays the authority for warnings. Null when length or reset
-    /// are unknown, the reset has passed (old values) or lies further away than one window.
-    /// </summary>
-    public static double? ElapsedFraction(QuotaWindow w, DateTimeOffset now)
-    {
-        if (w.IsBalance || w.IsInfoOnly || w.WindowMinutes is not { } minutes || minutes < 5) return null;
-        if (w.ResetAtUtc is not { } reset) return null;
-        var left = (reset - now).TotalMinutes;
-        if (left <= 0 || left > minutes * 1.02) return null;
-        return Math.Clamp(1 - left / minutes, 0, 1);
-    }
-
-    /// <summary>"FABLE LEER" (limit reached) or "FABLE KNAPP" (runs out before its reset).</summary>
-    public static string ModelLimitStatus(QuotaWindow w) =>
-        $"{w.Scope} {(w.UsedFraction is >= 0.999 ? "leer" : "knapp")}".ToUpperInvariant();
-
     /// <summary>Compact cell label: "5 h", "Woche", "Tag", …; falls back to the window label.</summary>
     public static string ShortLabel(QuotaWindow w)
     {

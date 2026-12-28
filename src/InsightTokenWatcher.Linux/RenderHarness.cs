@@ -1,7 +1,7 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
-using Avalonia.Interactivity;
 using Avalonia.Threading;
 using InsightTokenWatcher.Core;
 using InsightTokenWatcher.Demo;
@@ -9,164 +9,177 @@ using SkiaSharp;
 
 namespace InsightTokenWatcher.Linux;
 
-/// <summary>Offscreen popup rendering: insight-token-watcher --render &lt;outDir&gt;.
-/// Uses Avalonia.Headless with real Skia drawing – the same Render() path as on a desktop.</summary>
+/// <summary>Offscreen rendering with demo data: insight-token-watcher --render &lt;outDir&gt;.
+/// Uses Avalonia.Headless with real Skia drawing – the same Render() path as on a desktop. The
+/// clicks go through the real pointer path. The glass itself needs a compositor and is not shown.</summary>
 internal static class RenderHarness
 {
     public static int Run(string[] args)
     {
         if (args.Length < 1)
         {
-            Console.Error.WriteLine("--render <outDir> [--scale 1.5]");
+            Console.Error.WriteLine("--render <outDir>");
             return 2;
         }
         var outDir = args[0];
-        var scale = args.Length > 2 && args[1] == "--scale" ? double.Parse(args[2], System.Globalization.CultureInfo.InvariantCulture) : 1.0;
         Directory.CreateDirectory(outDir);
+        // a throw-away configuration: never the one of the user
+        var temp = Directory.CreateTempSubdirectory("itw-render");
+        ConfigStore.AppDirOverride = temp.FullName;
+        try
+        {
+            AppBuilder.Configure<App>()
+                .UseSkia()
+                .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
+                .SetupWithoutStarting();
+            var report = new List<string>();
+            RenderPopup(outDir, report);
+            RenderSettings(outDir, report);
+            RenderIcons(outDir, report);
+            File.WriteAllLines(Path.Combine(outDir, "report.txt"), report);
+        }
+        finally
+        {
+            temp.Delete(true);
+        }
+        return 0;
+    }
 
-        var builder = AppBuilder.Configure<App>()
-            .UseSkia()
-            .UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
-            .SetupWithoutStarting();
+    private static void Shoot(TopLevel win, string path)
+    {
+        // Headless renders only when a frame is captured; the first one after a size change still
+        // shows the previous arrangement. A desktop render loop does not have this.
+        Pump(3);
+        win.CaptureRenderedFrame();
+        using var fs = File.Create(path);
+        win.CaptureRenderedFrame()!.Save(fs);
+    }
 
-        var now = new DateTimeOffset(DateTime.Now);
-        var rows = DemoData.Build(now, 0);   // the same accounts as the Windows harness
+    private static void Click(TopLevel win, Point at)
+    {
+        win.MouseMove(at);
+        win.MouseDown(at, MouseButton.Left);
+        win.MouseUp(at, MouseButton.Left);
+        Pump(2);
+    }
 
-        var win = new PopupWindow();
-        win.Position = new PixelPoint(50, 50);
+    private static void RenderPopup(string outDir, List<string> report)
+    {
+        string Out(string name) => Path.Combine(outDir, name);
+        var now = DateTimeOffset.UtcNow;
+        var win = new PopupWindow { Position = new PixelPoint(50, 50) };
+        var canvas = win.Canvas;
         win.Show();
-        win.SetData(rows);
-        win.Canvas.Now = now;
-        Pump(10);
+        win.SetData(DemoData.Build(now, 0)); // the same accounts as the Windows harness
+        Shoot(win, Out("popup.png"));
+        report.Add($"size={win.Width}x{win.Height} scrollable={canvas.IsScrollable} (expect False)");
+        report.Add("headline: " + canvas.Overview.Headline);
+        foreach (var g in canvas.Overview.Groups)
+            report.Add($"{g.Title}: {string.Join(" | ", g.Rows.Select(r => $"{r.View.Config.Name} {r.Value} {r.ModelValue} [{r.When}]"))}");
 
-        var fullScrollable = win.Canvas.IsScrollable;
-        var frame = win.CaptureRenderedFrame()!;
-        using (var fs = File.Create(Path.Combine(outDir, "popup_full.png")))
-            frame.Save(fs);
+        // every spot of the popup must belong to the canvas for the pointer – also where nothing
+        // but background is drawn (free header space, gap between two panels)
+        Point InWindow(Point p) => canvas.TranslatePoint(p, win) ?? p;
+        string Hit(Point p) => win.InputHitTest(InWindow(p))?.GetType().Name ?? "null";
+        report.Add($"pointer target: header={Hit(new Point(300, 10))} panel-gap={Hit(new Point(100, 199))} (expect PopupCanvas everywhere)");
 
-        win.Height = 320 * scale;
-        Pump(4);
-        win.Canvas.SetScrollForRender(180 * scale);
-        Pump(6);
-        frame = win.CaptureRenderedFrame()!;
-        using (var fs = File.Create(Path.Combine(outDir, "popup_scrolled.png")))
-            frame.Save(fs);
+        var log = new List<string>();
+        canvas.PinClicked += () => log.Add("pin");
+        canvas.HeightChanged += () => log.Add("height");
+        canvas.MeasureClicked += _ => log.Add("measure");
+        canvas.EditClicked += _ => log.Add("edit");
+        Click(win, InWindow(canvas.PinButtonPoint()));
+        var names = canvas.Overview.Rows.Select(r => r.View.Config.Name).ToList();
+        var closed = win.Height;
+        foreach (var name in names)
+        {
+            Click(win, InWindow(canvas.PointOf(name)));
+            Shoot(win, Out($"open_{names.IndexOf(name):00}_{name.Replace(' ', '_')}.png"));
+            if (name != names[0]) continue;
+            Click(win, InWindow(canvas.PointOf(name, measure: true)));
+            Click(win, InWindow(canvas.PointOf(name, edit: true)));
+        }
+        Click(win, InWindow(canvas.PointOf(names[^1])));
+        report.Add($"clicks: {string.Join(",", log)} (expect pin,height,measure,edit, then {names.Count} x height)");
+        report.Add($"height closed again: {win.Height} (expect {closed})");
 
-        // tray badge states, upscaled 6x for inspection
-        using (var sheet = new SKBitmap(4 * 64, 5 * 64))
+        canvas.MarkAsked(canvas.Overview.Rows.First(r => r.Free > 0.3).View.Config.Id);
+        win.MouseMove(InWindow(canvas.PointOf(names[1])));
+        Shoot(win, Out("popup_hover_measuring.png"));
+
+        win.Height = 430;
+        Pump(3);
+        canvas.ScrollTo(double.MaxValue);
+        Shoot(win, Out("popup_scrolled.png"));
+        win.SetData(DemoData.Build(now, 0, fable: false));
+        Shoot(win, Out("popup_without_model.png"));
+        win.SetData(Array.Empty<AccountView>());
+        Shoot(win, Out("popup_empty.png"));
+        win.Hide();
+    }
+
+    private static void RenderSettings(string outDir, List<string> report)
+    {
+        string Out(string name) => Path.Combine(outDir, name);
+        var store = new ConfigStore();
+        var empty = new SettingsWindow(store, () => { });
+        empty.Show();
+        Shoot(empty, Out("settings_empty.png"));
+        empty.CloseForGood();
+
+        var views = DemoData.Build(DateTimeOffset.UtcNow, 0);
+        foreach (var v in views) store.UpsertAccount(v.Config, v.Config.Name == "Groq" ? null : "demo-key");
+        var win = new SettingsWindow(store, () => { });
+        win.Show();
+        var id = views[1].Config.Id;
+        win.Select(id);
+        Shoot(win, Out("settings.png"));
+
+        // type into the name, switch the account off, try to leave, then save
+        win.NameBox.Focus();
+        win.NameBox.CaretIndex = win.NameBox.Text!.Length;
+        win.KeyTextInput(" Büro");
+        win.ActiveSwitch.IsChecked = false;
+        Pump(2);
+        win.Close();
+        Shoot(win, Out("settings_unsaved.png"));
+        report.Add($"unsaved input: asks={win.Asking} visible={win.IsVisible} (expect True True)");
+        var saved = win.Save();
+        AccountConfig Stored() => new ConfigStore().Accounts.First(a => a.Id == id); // what the next start reads
+        report.Add($"save: {saved} name=\"{Stored().Name}\" enabled={Stored().Enabled} key kept={new ConfigStore().PlainKey(Stored()) == "demo-key"} " +
+                   "(expect True \"Anthropic 2 Büro\" False True)");
+        win.CloseForGood();
+    }
+
+    private static void RenderIcons(string outDir, List<string> report)
+    {
+        var states = new (int? free, TrayDot dot)[]
+        {
+            (64, TrayDot.None), (38, TrayDot.Tight), (0, TrayDot.Blocked), (100, TrayDot.None), (88, TrayDot.Blocked), (null, TrayDot.None)
+        };
+        using var sheet = new SKBitmap(states.Length * 144, 144);
         using (var c = new SKCanvas(sheet))
         {
             c.Clear(new SKColor(24, 26, 32));
-            var states = new (int crit, int errors, int warn, bool data, double? week)[]
-            {
-                (0, 0, 0, true, 0.0), (0, 0, 0, true, 0.35), (0, 0, 0, true, 0.62),
-                (1, 0, 0, true, 0.78), (0, 0, 0, true, 1.0), (0, 0, 2, true, 0.12),
-                (0, 0, 0, false, null)
-            };
             for (var i = 0; i < states.Length; i++)
             {
-                var (crit, errors, warn, data, week) = states[i];
-                using var bmp = IconFactory.BadgePng(crit, errors, warn, data, 64, week);
-                using var img = SKImage.FromBitmap(bmp);
-                c.DrawImage(img, new SKRect(64 * (i / 5), 64 * (i % 5), 64 * (i / 5) + 64, 64 * (i % 5) + 64));
+                using var png = IconFactory.TrayIconPng(states[i].free, states[i].dot);
+                using var bmp = SKBitmap.Decode(png);
+                c.DrawBitmap(bmp, new SKRect(i * 144 + 8, 8, i * 144 + 136, 136));
             }
-            using var simg = SKImage.FromBitmap(sheet);
-            using var sdata = simg.Encode(SKEncodedImageFormat.Png, 100);
-            using var fs = File.Create(Path.Combine(outDir, "icons.png"));
-            sdata.SaveTo(fs);
         }
+        Save(sheet, Path.Combine(outDir, "icons.png"));
+        using var app = IconFactory.AppIconPng(256); // launcher/menu icon: the brand ring
+        Save(app, Path.Combine(outDir, "app-icon.png"));
+        report.Add($"tray icon bitmap: {OpaqueBounds(IconFactory.TrayIconPng(40, TrayDot.Tight))}");
+    }
 
-        using (var iconFs = File.Create(Path.Combine(outDir, "app-icon.png")))
-        {
-            // launcher/menu icon: the brand ring – not the live "0 %" tray gauge
-            using var iconImg = IconFactory.AppIconPng(256);
-            using var iconData = iconImg.Encode(SKEncodedImageFormat.Png, 100);
-            iconData.SaveTo(iconFs);
-        }
-
-        // ---- click self-test through the real pointer path (headless input) ----
-        var canvas = win.Canvas;
-        var pins = 0;
-        var sorts = new List<string>();
-        bool? leftPressedOnRelease = null;
-        MouseButton? initialButton = null;
-        canvas.PinClicked += () => pins++;
-        canvas.SortChanged += (c, d) => sorts.Add(c == SortColumn.None ? "None" : $"{c}{(d ? "-desc" : "-asc")}");
-        canvas.AddHandler(InputElement.PointerReleasedEvent, (object? _, PointerReleasedEventArgs e) =>
-        {
-            leftPressedOnRelease = e.GetCurrentPoint(canvas).Properties.IsLeftButtonPressed;
-            initialButton = e.InitialPressMouseButton;
-        }, RoutingStrategies.Tunnel, handledEventsToo: true);
-
-        void Click(Point p)
-        {
-            var at = canvas.TranslatePoint(p, win) ?? p;
-            win.MouseMove(at);
-            win.MouseDown(at, MouseButton.Left);
-            win.MouseUp(at, MouseButton.Left);
-            Pump(3);
-        }
-
-        // every spot of the popup must belong to the canvas for the pointer – also where nothing
-        // but background is drawn (free header space, gap between two cards)
-        string Hit(Point p) => win.InputHitTest(canvas.TranslatePoint(p, win) ?? p)?.GetType().Name ?? "null";
-        var hits = $"header-empty={Hit(new Point(300, 20))} between-titles={Hit(new Point(150, 71))} card-gap={Hit(new Point(100, 200))}";
-
-        var fullWidth = canvas.LogicalWidth;
-        win.Height = canvas.DesiredHeight + 2 * PopupWindow.Frame;
-        Pump(4);
-        Click(canvas.PinButtonPoint());
-        Click(canvas.ColumnTitlePoint(SortColumn.Long));
-        Click(canvas.ColumnTitlePoint(SortColumn.Long));
-        Click(canvas.ColumnTitlePoint(SortColumn.Long));
-        Click(canvas.ColumnTitlePoint(SortColumn.Name));
-        Click(canvas.ColumnTitlePoint(SortColumn.Model));
-        var fableOrder = string.Join(" | ", canvas.RowNames());
-        frame = win.CaptureRenderedFrame()!;
-        using (var fs = File.Create(Path.Combine(outDir, "popup_sorted_fable.png")))
-            frame.Save(fs);
-
-        // sorted by week, mouse resting on the title (footer explains the cycle)
-        canvas.SetSort(SortColumn.Long, false);
-        var weekOrder = string.Join(" | ", canvas.RowNames());
-        win.MouseMove(canvas.TranslatePoint(canvas.ColumnTitlePoint(SortColumn.Long), win) ?? default);
-        Pump(6);
-        frame = win.CaptureRenderedFrame()!;
-        using (var fs = File.Create(Path.Combine(outDir, "popup_sorted_week.png")))
-            frame.Save(fs);
-        canvas.SetSort(SortColumn.Long, true);
-        Pump(6);
-        frame = win.CaptureRenderedFrame()!;
-        using (var fs = File.Create(Path.Combine(outDir, "popup_sorted_week_desc.png")))
-            frame.Save(fs);
-
-        // nobody reports a model limit → two columns at the narrow width
-        canvas.SetSort(SortColumn.None, false);
-        win.MouseMove(new Point(1, 1));
-        win.SetData(DemoData.Build(now, 0, fable: false));
-        win.Canvas.Now = now;
-        win.Height = canvas.DesiredHeight + 2 * PopupWindow.Frame;
-        Pump(6);
-        var twoColumns = $"width={win.Width} height={win.Height} canvas={canvas.Bounds.Width}x{canvas.Bounds.Height} scrollable={canvas.IsScrollable} (expect False)";
-        // Headless renders only when a frame is captured, and after a WIDTH change the first
-        // capture still shows the previous arrangement (one frame behind; measured: bar 161–340
-        // instead of 161–300). A desktop render loop does not have this – take the second frame.
-        win.CaptureRenderedFrame();
-        frame = win.CaptureRenderedFrame()!;
-        using (var fs = File.Create(Path.Combine(outDir, "popup_two_columns.png")))
-            frame.Save(fs);
-
-        File.WriteAllText(Path.Combine(outDir, "report.txt"),
-            $"scale={scale} width={fullWidth} rows={rows.Count} scrollable={fullScrollable} (expect False)\n" +
-            $"click: pinClicks={pins} (expect 1) sorts=[{string.Join(", ", sorts)}] (expect Long-asc, Long-desc, None, Name-asc, Model-asc)\n" +
-            $"week asc:  {weekOrder}\n" +
-            $"fable asc: {fableOrder}\n" +
-            $"two columns: {twoColumns}\n" +
-            $"release event: IsLeftButtonPressed={leftPressedOnRelease} InitialPressMouseButton={initialButton}\n" +
-            $"pointer target: {hits} (expect PopupCanvas everywhere)\n" +
-            $"tray icon bitmap: {OpaqueBounds(IconFactory.TrayIconPng(0, 0, 1, true, weekFraction: 0.4))}\n");
-
-        return 0;
+    private static void Save(SKBitmap bmp, string path)
+    {
+        using var img = SKImage.FromBitmap(bmp);
+        using var data = img.Encode(SKEncodedImageFormat.Png, 100);
+        using var fs = File.Create(path);
+        data.SaveTo(fs);
     }
 
     /// <summary>Where the icon actually has pixels – a tray scales the whole bitmap, so the

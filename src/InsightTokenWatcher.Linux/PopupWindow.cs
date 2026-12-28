@@ -2,7 +2,6 @@ using Avalonia;
 using Avalonia.Threading;
 using Avalonia.Controls;
 using Avalonia.Input;
-using Avalonia.Media;
 using Avalonia.Platform;
 using InsightTokenWatcher.Core;
 
@@ -11,45 +10,27 @@ namespace InsightTokenWatcher.Linux;
 /// <summary>Borderless, topmost popup near the tray area. Linux has no hover-on-tray,
 /// so it opens/closes on tray click (or via the menu) and auto-hides when it loses
 /// focus unless pinned.</summary>
-internal sealed class PopupWindow : Window
+internal sealed class PopupWindow : GlassWindow
 {
-    private readonly Border _chrome;
-    private readonly DispatcherTimer _repaint = new() { Interval = TimeSpan.FromSeconds(20) };
+    private readonly DispatcherTimer _clock = new() { Interval = TimeSpan.FromSeconds(20) };
 
-    public PopupCanvas Canvas { get; }
-
-    /// <summary>Thickness of the window frame drawn around the canvas (see the Border below).</summary>
-    public const double Frame = 1;
+    public PopupCanvas Canvas { get; } = new();
 
     /// <summary>User-parked position (drag). When set and visible on any screen, it wins over the corner anchor.</summary>
     public PixelPoint? PreferredLocation { get; set; }
 
     public PopupWindow()
     {
-        SystemDecorations = SystemDecorations.None;
-        CanResize = false;
         Topmost = true;
         ShowInTaskbar = false;
-        TransparencyLevelHint = new[] { WindowTransparencyLevel.Transparent };
-        Background = Brushes.Transparent;
+        Width = PopupCanvas.LogicalWidth + 2 * Frame;
+        Pane = Canvas;
 
-        Canvas = new PopupCanvas();
-        Width = Canvas.LogicalWidth + 2 * Frame;
-        _chrome = new Border
-        {
-            Background = Ui.BgBrush,
-            CornerRadius = new CornerRadius(10),
-            BorderBrush = new SolidColorBrush(Ui.CardBorder),
-            BorderThickness = new Thickness(Frame),
-            ClipToBounds = true,
-            Child = Canvas
-        };
-        Content = _chrome;
-
-        _repaint.Tick += (_, _) => { Canvas.Now = DateTimeOffset.Now; Canvas.InvalidateVisual(); };
+        Canvas.HeightChanged += () => { if (IsVisible) ApplyBounds(); };
+        _clock.Tick += (_, _) => Canvas.Rebuild();
         Deactivated += (_, _) => { if (!Canvas.Pinned) HidePopup(); };
         KeyDown += (_, e) => { if (e.Key == Key.Escape) HidePopup(); };
-        Opened += (_, _) => _repaint.Start();
+        Opened += (_, _) => _clock.Start();
     }
 
     public void SetData(IReadOnlyList<AccountView> views)
@@ -78,16 +59,16 @@ internal sealed class PopupWindow : Window
 
     public void HidePopup()
     {
-        _repaint.Stop();
+        _clock.Stop();
         Canvas.Pinned = false;
         Canvas.ResetHover();
         Hide();
+        Canvas.CloseRow();
     }
 
     private void ApplyBounds()
     {
         if (Canvas.IsDragging) return; // don't yank the window mid-drag
-        Width = Canvas.LogicalWidth + 2 * Frame;   // wider once an account reports a model limit
 
         // Avalonia: Width/Height are DIPs, screen rects and Position are physical pixels. The old
         // code mixed both, so on a HiDPI screen the popup hung off the right edge; it also kept a
@@ -115,7 +96,7 @@ internal sealed class PopupWindow : Window
 
         // + the frame: without it the canvas was 2 px shorter than its content and always
         // showed a scrollbar with an almost full thumb
-        var hDip = Math.Min(Canvas.DesiredHeight + 2 * Frame, wa.Height / scale * 0.85);
+        var hDip = Math.Min(Canvas.DesiredHeight + 2 * Frame, wa.Height / scale * 0.9);
         var wPx = (int)Math.Ceiling(Width * scale);
         var hPx = (int)Math.Ceiling(hDip * scale);
         var margin = (int)(12 * scale);

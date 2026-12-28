@@ -4,6 +4,36 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [2.0.0] - 2026-12-28
+
+Complete redesign of both apps. Configuration files are read unchanged.
+
+### Changed
+- **The overview answers first which account to use now** ("Jetzt am besten"), then lists every
+  account on one line: name, bar, what is still free, and the one thing that happens next
+  ("leer Di 05:14", "Reset So 15:00", "wieder Mi 02:00").
+- **All percentages now mean what is still FREE**, not what is used – also on the tray icon.
+- **Accounts are grouped**: getting tight | fine | cannot be measured | blocked. The groups
+  replace the column titles and with them sorting by click.
+- **Fewer false alarms.** An account counts as tight when it runs dry within 48 hours or has less
+  than 10 % left. Before, a busy hour projected onto a whole week was enough – at 7 % used.
+  Overview, warning and tray icon follow the same rule.
+- **A click opens a row in place**: timeline from now to the reset with the gap without quota, the
+  reason, all other limits, the time of the measurement, and the buttons "Neu messen" and "Konto
+  bearbeiten". This replaces the tooltip and "click = measure".
+- **New settings window**: accounts on the left, the chosen one on the right, no second dialog.
+  Unsaved input is asked about, only the fields a provider needs are shown.
+- **Tray icon**: the average free percentage in dark digits on a light tile, readable at 16 px; an
+  amber dot for tight, a red one for blocked accounts.
+- Glass now also covers the settings and the tray menu. On Linux the windows are translucent where
+  the desktop offers it (blurred on KDE).
+
+### Removed
+- Sorting by column title and the pace tick on the bars.
+
+### Fixed
+- Windows: a test configuration directory no longer inherits accounts from the pre-1.4 folder.
+
 ## [1.11.3] - 2026-11-21
 
 ### Fixed

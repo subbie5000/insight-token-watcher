@@ -1,8 +1,8 @@
 # Insight Token Watcher
 
-LLM-Kontostände und Quota-Fenster im Windows-System-Tray. Mouse-over auf das Tray-Icon
-öffnet das Live-Popup: Auslastung, Verbrauchsrate, Restlaufzeit und Countdown bis zum
-Reset pro Konto – so siehst du sofort, ob dein Kontingent bis zum Reset reicht.
+LLM-Kontostände und Quota-Fenster im Windows-System-Tray. Mouse-over auf das Tray-Icon zeigt
+sofort, welches Konto du jetzt am besten nimmst, welches knapp wird und wann ein gesperrtes
+wieder geht.
 
 ## Unterstützte Anbieter
 
@@ -21,12 +21,12 @@ Reset pro Konto – so siehst du sofort, ob dein Kontingent bis zum Reset reicht
 
 1. `InsightTokenWatcher.exe` irgendwo ablegen, z. B. `C:\Tools\InsightTokenWatcher\InsightTokenWatcher.exe`.
 2. Starten – das Icon erscheint im Tray (ggf. im Überlauf-Menü „^“).
-3. Rechtsklick → **Einstellungen…** → **Neu…** pro Konto:
-   - Name frei wählbar (z. B. „Anthropic Firma“, „Anthropic privat“, …)
-   - Anbieter wählen, API-Schlüssel einfügen
-   - Bei Anthropic: **Auth-Typ** wählen – `API-Key` für `sk-ant-api…`-Schlüssel,
-     `OAuth / Bearer` für Subscription-Setup-Tokens (`sk-ant-oat…`)
-   - **Verbindung testen** prüft sofort, ob Daten kommen.
+3. Rechtsklick → **Einstellungen** → **Konto hinzufügen**, je Konto:
+   - Name frei wählbar (z. B. „Claude Firma“, „Claude privat“, …)
+   - Anbieter wählen, Schlüssel einfügen
+   - Bei Anthropic den **Zugang** wählen: `API-Schlüssel` für `sk-ant-api…`,
+     `OAuth-Token` für Setup-Tokens eines Abos (`sk-ant-oat…`)
+   - **Verbindung testen** prüft sofort, ob Daten kommen, **Speichern** legt das Konto an.
 4. „Mit Windows starten“ aktiviert Autostart.
 
 Die API-Schlüssel liegen DPAPI-verschlüsselt (pro Windows-Benutzer) in
@@ -38,7 +38,7 @@ Dieselbe App, dieselbe Mess-Engine – Avalonia-Build für Linux (Ubuntu 22.04+,
 
 ```bash
 # entweder: .deb-Paket aus den Releases
-sudo dpkg -i insight-token-watcher_1.6.0_amd64.deb
+sudo dpkg -i insight-token-watcher_2.0.0_amd64.deb
 
 # oder: selbstständiges Einzel-Binary (keine .NET-Runtime nötig)
 tar xzf insight-token-watcher-linux-x64.tar.gz
@@ -48,15 +48,15 @@ tar xzf insight-token-watcher-linux-x64.tar.gz
 **Fedora / Nobara / RHEL** (rpm-basiert):
 
 ```bash
-sudo dnf install ./insight-token-watcher-1.6.0-1.x86_64.rpm
+sudo dnf install ./insight-token-watcher-2.0.0-1.x86_64.rpm
 # oder distro-unabhängig: das tar.gz-Binary von oben läuft überall
 ```
 
 - Tray-Icon per StatusNotifier/AppIndicator; auf Desktops ohne Tray öffnet sich das
   Popup beim Start, das Menü erreicht man dann über das Zahnrad im Popup.
-- Konten wie unter Windows unter **Einstellungen…** anlegen; `--import accounts.json`
+- Konten wie unter Windows unter **Einstellungen** anlegen; `--import accounts.json`
   importiert headless (gleiches Format wie Windows).
-- Autostart über „Mit Anmeldung starten“ (`~/.config/autostart/*.desktop`).
+- Autostart über „Bei der Anmeldung starten“ (`~/.config/autostart/*.desktop`).
 
 Schlüssel auf Linux: Es gibt kein DPAPI. Die Keys liegen in
 `~/.config/insight-token-watcher/config.json` mit Rechten 0600 (nur der Besitzer) und
@@ -69,70 +69,55 @@ kommen über `notify-send`, sofern installiert.
 
 ## Bedienung
 
-- **Mouse-over aufs Tray-Icon** → Popup mit allen Konten.
-- **Popup am Titel ziehen** → an beliebiger Stelle auf beliebigem Monitor parken
-  (heftet automatisch an; Position bleibt über Neustarts erhalten).
-- **Klick auf ein Konto** im Popup → sofortige Neumessung.
-- **Fable-Limit:** Claude-Abos haben für das Fable-Modell ein eigenes Wochenlimit. Sobald
-  ein Konto eins meldet, erscheint eine dritte Spalte **FABLE** (das Popup wird breiter).
-  Ist die Fable-Woche aufgebraucht, wird das Konto amber markiert und trägt den Status
-  „FABLE LEER“ – nie „GESPERRT“, weil alle anderen Modelle dort weiterlaufen.
-- **Tempo-Strich:** Ein dünner senkrechter Strich auf jedem Balken zeigt, wie viel Zeit des
-  Fensters schon um ist (eine Woche, die in zwei Tagen zurückgesetzt wird, ist zu 5/7 um).
-  Endet der Balken links vom Strich, liegt der Verbrauch unter dem Zeitanteil. Das ist das
-  *durchschnittliche* Tempo seit Fensterbeginn; Warnungen kommen weiterhin aus der Prognose
-  (Verbrauch der letzten Stunde) – beide können sich widersprechen, etwa bei viel Verbrauch
-  am Wochenanfang und keinem mehr seither. Mouse-over zeigt den genauen Anteil.
-- **Glas (Windows 11 22H2+):** Das Popup liegt als durchscheinende Scheibe über dem
-  verschwommenen Desktop. Die Deckkraft folgt der Helligkeit dahinter – über dunklem Desktop
-  deutlich durchscheinend, über einem weißen Fenster fast deckend –, damit Text mindestens
+- **Mouse-over aufs Tray-Icon** → Übersicht aller Konten; **Linksklick** heftet sie an.
+- **Am Kopf ziehen** → an beliebiger Stelle auf beliebigem Monitor parken. Die Position bleibt
+  gespeichert.
+- **Alle Werte zeigen, was noch frei ist**, auch das Tray-Icon.
+- Oben steht das Konto, das du jetzt am besten nimmst, dazu die nächsten zwei. Es zählt der
+  kleinste freie Anteil aller Limits: Eine volle Woche mit aufgebrauchtem Fable-Limit steht
+  deshalb nicht vorn.
+- Darunter eine Zeile je Konto, in bis zu vier Gruppen:
+  - **Wird knapp**: läuft innerhalb von 48 Stunden leer oder hat weniger als 10 % übrig.
+    Funktioniert noch.
+  - **Unkritisch**
+  - **Nicht messbar**: Die Abfrage schlägt fehl oder der Token funktioniert nicht. Die letzten
+    guten Werte bleiben grau stehen, die Zeile nennt den Grund („Token abgelaufen“, „Token
+    widerrufen“, „Token ungültig“, „kein Schlüssel“).
+  - **Gesperrt**: Ein allgemeines Limit ist erreicht oder das Guthaben ist leer. Das Konto, das
+    als Nächstes wieder geht, steht oben.
+- **Klick auf eine Zeile** klappt sie auf: Zeitleiste von jetzt bis zum Reset (hell = nutzbar,
+  schraffiert = bei diesem Tempo leer), der Grund, alle weiteren Limits und die Uhrzeit der
+  Messung. **Neu messen** fragt das Konto sofort ab, **Konto bearbeiten** öffnet seine
+  Einstellungen.
+- **Modell-Limit (Fable):** Claude-Abos haben für das Fable-Modell ein eigenes Wochenlimit.
+  Sobald ein Konto eins meldet, erscheint eine zweite Wertspalte. Eine aufgebrauchte
+  Fable-Woche sperrt das Konto nie, weil alle anderen Modelle weiterlaufen.
+- **Glas (Windows 11 22H2+):** Alle Fenster liegen als durchscheinende Scheiben über dem
+  verschwommenen Desktop. Die Deckkraft folgt der Helligkeit dahinter, damit Text mindestens
   4,5:1 Kontrast behält. Dafür liest die App etwa einmal pro Sekunde die Helligkeit des
-  Bildschirms rund um das Popup (eine Zahl; die Pixel werden nicht aufbewahrt). Abschaltbar
-  unter *Einstellungen → Popup als Glas*; ohne Transparenzeffekte, im Hochkontrast-Modus und
-  in Remote-Sitzungen bleibt das Popup ohnehin deckend.
-- **Klick auf einen Spaltenkopf** sortiert: KONTO nach Name, 5 STUNDEN / WOCHE / FABLE danach,
-  *welches Konto zuerst leer ist* (bald leere oben, dann die vollsten).
-  Zweiter Klick dreht die Reihenfolge um („zuletzt leer“), dritter Klick stellt den
-  Standard wieder her; die Wahl bleibt gespeichert.
-- **Konten, die gerade nicht nutzbar sind**, stehen unabhängig von der Sortierung unter
-  allen anderen, unter der Überschrift „NICHT NUTZBAR“ – das als Nächstes freie zuerst. Sie
-  tragen den Status „GESPERRT“ und eine rote Karte. Rot steht nur für diesen Zustand.
-- **Zellfarben** nach Verbrauch: lime = unbenutzt, amber = in Benutzung, rot = Limit
-  erreicht, grau = veraltet. Ob ein Konto bis zum Reset reicht, sagen Prognosezeile und
-  Zeilenhintergrund (amber bei knapp, bald leer oder Fehler).
-- **Tray-Icon**: Ring mit der mittleren Wochenauslastung deiner Anthropic-Konten, Prozent
-  in der Mitte; ein Eckpunkt markiert Konten mit Problemen.
-- Pro Konto eine Karte, pro Fenster Prozentwert, Reset-Countdown und Balken. Ein
-  unauffälliges Konto bleibt ruhig (zweite Zeile nennt den Anbieter); nur Ausnahmen
-  bekommen ein farbiges Statuswort und eine Prognosezeile
-  („Woche: leer in … – Reset erst in …!“).
-- **Ein Konto, dessen Token nicht funktioniert, wird ausgegraut** – Name, alte Werte, alles –
-  und nennt den Grund: „Token abgelaufen“, „Token widerrufen“ (etwa vom Besitzer-Tool
-  erneuert), „Token ungültig“ (abgelehnt) oder „kein Schlüssel“. In der Zusammenfassung
-  zählt es als „Token ungültig“, nicht als Fehler.
-- **Mouse-over auf ein Konto** zeigt alle Fenster mit genauer Reset-Zeit.
-- Guthaben-Konten (DeepSeek/Moonshot): Restbetrag + Reichweite bei aktuellem Verbrauch.
-- Balloon-Warnung, sobald ein Konto leerläuft oder gesperrt wird (abschaltbar).
+  Bildschirms rund um das Fenster (eine Zahl; die Pixel werden nicht aufbewahrt). Abschaltbar
+  unter *Einstellungen → Glas-Hintergrund*; ohne Transparenzeffekte, im Hochkontrast-Modus und
+  in Remote-Sitzungen sind die Fenster ohnehin deckend. Unter Linux gibt es die Unschärfe auf
+  KDE, sonst sind die Fenster nur leicht durchscheinend.
+- **Tray-Icon:** durchschnittlich freier Anteil deiner Claude-Wochen. Oranger Punkt: Ein Konto
+  wird knapp. Roter Punkt: Eins ist gesperrt oder nicht abfragbar.
+- Eine Warnung, sobald ein Konto knapp wird oder gesperrt ist (abschaltbar).
 
 ## Wie die Prognose funktioniert
 
-Jede Minute (einstellbar 30–3600 s) wird der Stand abgefragt. Aus den letzten
-60 Minuten berechnet die App die Verbrauchsrate (lineare Regression) und daraus
-die Zeit bis zum Leerlaufen. Diese wird gegen die Restzeit bis zum Reset gestellt:
+Der Stand wird je Konto regelmäßig abgefragt (Standard: alle 60 Sekunden). Aus der letzten
+Stunde (einstellbar) berechnet die App die Verbrauchsrate (lineare Regression) und daraus, wann
+das Kontingent leer ist. Liegt das vor dem Reset, nennt die Zeile den Zeitpunkt („leer Di
+05:14“). Ist er weniger als 48 Stunden entfernt, rückt das Konto zu **Wird knapp**. Eine
+Prognose weiter in der Zukunft wird gezeigt, ist aber kein Alarm: Sie rechnet eine Stunde hoch,
+und eine arbeitsreiche Stunde sagt wenig über eine Woche.
 
-- **OK** – Restlaufzeit > Zeit bis Reset (du schaffst es)
-- **KNAPP** – Restlaufzeit nur knapp über der Reset-Zeit (< 15 % Puffer)
-- **LÄUFT LEER** – Kontingent geht vor dem Reset leer
+Quota-Resets und Guthaben-Aufladungen werden erkannt und setzen die Berechnung zurück. Guthaben
+hat keinen Reset, dort gelten dieselben 48 Stunden.
 
-Quota-Resets und Guthaben-Aufladungen werden erkannt und setzen die Rate-Berechnung
-zurück. Guthaben ohne Reset: OK > 2 Tage, KNAPP > 12 h, LÄUFT LEER darunter.
-
-**GESPERRT** ist keine Prognose, sondern der Stand jetzt: Ein allgemeines Limit steht bis
-zum Reset bei 100 %, oder ein Prepaid-Guthaben kann keine Anfragen mehr bezahlen (DeepSeek
-meldet `is_available: false`; Moonshot und OpenRouter bei null oder darunter). Ein
-aufgebrauchtes Modell-Limit (Fable) sperrt das Konto nicht. Weil die Prognose die letzte
-Stunde hochrechnet, ist ein stark genutztes Konto schnell „LÄUFT LEER“ – es funktioniert
-weiter; „GESPERRT“ nicht.
+**Gesperrt** ist keine Prognose, sondern der Stand jetzt: Ein allgemeines Limit steht bis zum
+Reset bei 100 %, oder ein Prepaid-Guthaben kann keine Anfragen mehr bezahlen (DeepSeek meldet
+`is_available: false`; Moonshot und OpenRouter bei null oder darunter).
 
 ## Kosten der Messung
 
@@ -145,10 +130,9 @@ gelesen – das kostet keine Tokens. Setup-Tokens (`claude setup-token`) dürfen
 lesen; für sie sendet die App stattdessen alle 15 Minuten eine 1-Token-Anfrage mit dem
 Fable-Modell – die einzige Anfrage, die das gemessene Fable-Limit selbst berührt.
 
-Dazwischen zeigt die App den letzten Fable-Wert weiter; ist er älter als der Rest, nennt der
-Tooltip seine Uhrzeit („Wert von 11:29“). Sofort neu gelesen wird er, wenn ein allgemeines
-Fenster zurückgesetzt wurde (durch Zeitablauf oder von Hand in claude.ai) und bei einem Klick
-auf die Zeile oder den Aktualisieren-Knopf – höchstens alle 30 Sekunden.
+Dazwischen zeigt die App den letzten Fable-Wert weiter. Sofort neu gelesen wird er, wenn ein
+allgemeines Fenster zurückgesetzt wurde (durch Zeitablauf oder von Hand in claude.ai) und bei
+einem Klick auf „Neu messen“ oder den Aktualisieren-Knopf, höchstens alle 30 Sekunden.
 
 ## Build aus dem Quellcode
 

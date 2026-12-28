@@ -1,5 +1,6 @@
 using Avalonia;
 using Avalonia.Controls;
+using InsightTokenWatcher.Core;
 
 namespace InsightTokenWatcher.Linux;
 
@@ -11,33 +12,33 @@ internal sealed class TrayHost : IDisposable
     private readonly TrayIcon _tray;
 
     public event Action? OverviewRequested;
+    public event Action? PinRequested;
     public event Action? SettingsRequested;
     public event Action? RefreshRequested;
     public event Action? ExitRequested;
 
     public TrayHost()
     {
-        var overview = new NativeMenuItem("Übersicht");
-        overview.Click += (_, _) => OverviewRequested?.Invoke();
-        var settings = new NativeMenuItem("Einstellungen…");
+        var overview = new NativeMenuItem("Übersicht anheften");
+        overview.Click += (_, _) => PinRequested?.Invoke();
+        var settings = new NativeMenuItem("Einstellungen");
         settings.Click += (_, _) => SettingsRequested?.Invoke();
-        var refresh = new NativeMenuItem("Jetzt messen");
+        var refresh = new NativeMenuItem("Jetzt aktualisieren");
         refresh.Click += (_, _) => RefreshRequested?.Invoke();
         var exit = new NativeMenuItem("Beenden");
         exit.Click += (_, _) => ExitRequested?.Invoke();
 
         _tray = new TrayIcon
         {
-            Icon = IconFactory.TrayIcon(0, 0, 0, false),
+            Icon = IconFactory.TrayIcon(null, TrayDot.None),
             ToolTipText = "Insight Token Watcher",
-            Menu = new NativeMenu { overview, settings, refresh, new NativeMenuItemSeparator(), exit }
+            Menu = new NativeMenu { overview, refresh, new NativeMenuItemSeparator(), settings, new NativeMenuItemSeparator(), exit }
         };
         _tray.Clicked += (_, _) => OverviewRequested?.Invoke();
         _tray.IsVisible = true;
     }
 
-    public void UpdateIcon(int crit, int errors, int warn, bool anyData, double? weekFraction = null) =>
-        _tray.Icon = IconFactory.TrayIcon(crit, errors, warn, anyData, weekFraction: weekFraction);
+    public void UpdateIcon(int? free, TrayDot dot) => _tray.Icon = IconFactory.TrayIcon(free, dot);
 
     public void Dispose()
     {
