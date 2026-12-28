@@ -30,4 +30,10 @@ jobs:
       - name: Test
         run: dotnet run --project tests/InsightTokenWatcher.CoreTests -c Release --no-build
       - name: Headless render smoke test
-        run: dotnet run --project src/InsightTokenWatcher.Linux -c Release --no-build -- --render /tmp/render && test -s /tmp/render/popup_full.png
+        run: |
+          dotnet run --project src/InsightTokenWatcher.Linux -c Release --no-build -- --render /tmp/render
+          cat /tmp/render/report.txt
+          test -s /tmp/render/popup.png && test -s /tmp/render/settings.png
+          grep -q '^clicks: pin,height,measure,edit,height' /tmp/render/report.txt
+          grep -q '^unsaved input: asks=True visible=True' /tmp/render/report.txt
+          grep -q '^save: True name="Anthropic 2 Büro" enabled=False key kept=True' /tmp/render/report.txt
